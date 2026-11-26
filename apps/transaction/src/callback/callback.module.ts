@@ -3,6 +3,7 @@ import { DisbursementModule } from '../api-v1/disbursement';
 import { PurchaseModule } from '../api-v1/purchase';
 import { MotionPayCallbackController } from './motionpay.callback.controller';
 import { JatelindoCallbackController } from './jatelindo.callback.controller';
+import { SbiCallbackController } from './sbi.callback.controller';
 import { UpstreamModule } from '../upstream/upstream.module';
 
 /**
@@ -28,6 +29,10 @@ import { UpstreamModule } from '../upstream/upstream.module';
  */
 @Module({
   imports: [UpstreamModule, PurchaseModule, DisbursementModule],
-  controllers: [MotionPayCallbackController, JatelindoCallbackController],
+  controllers: [
+    MotionPayCallbackController,
+    JatelindoCallbackController,
+    SbiCallbackController,
+  ],
 })
 export class CallbackModule {}

@@ -14,3 +14,4 @@ export * from './principal.config';
 /// Upstream
 export * from './motionpay.config';
 export * from './jatelindo.config';
+export * from './sbi.config';

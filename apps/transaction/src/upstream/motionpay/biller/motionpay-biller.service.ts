@@ -91,7 +91,7 @@ export class MotionPayBillerService {
    *
    * Unverified, like Transfer's — see the constant.
    */
-  readonly systemReferenceMaxLength =
+  static readonly systemReferenceMaxLength =
     MOTIONPAY_BILLER_EXTERNAL_ID_MAX_LENGTH -
     MOTIONPAY_BILLER_PAYMENT_SUFFIX.length;
 

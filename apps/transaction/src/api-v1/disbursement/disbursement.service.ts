@@ -23,6 +23,7 @@ import {
   CreateTransferRequestDto,
 } from './disbursement.dto';
 import { JatelindoTransferService } from '../../upstream/jatelindo';
+import { SbiService } from '../../upstream/sbi';
 
 /**
  * Payouts, over whichever rail the merchant's routing resolves to.
@@ -49,6 +50,7 @@ export class DisbursementService {
     private readonly motionPayTransferService: MotionPayTransferService,
     private readonly motionPayBillerService: MotionPayBillerService,
     private readonly jatelindoTransferService: JatelindoTransferService,
+    private readonly sbiService: SbiService,
   ) {}
 
   /**
@@ -152,6 +154,10 @@ export class DisbursementService {
       return PaymentMethodNameEnum.TRANSFERBANK === paymentMethodName
         ? this.motionPayTransferService.createTransfer(request)
         : this.motionPayBillerService.createTransfer(request);
+    }
+
+    if (ProviderNameEnum.SBI === providerName) {
+      return this.sbiService.createTransfer(request);
     }
 
     this.logger.error({

@@ -41,6 +41,7 @@ export type UpstreamTransferResponseDto = Static<
 export const UpstreamTransferStatusRequestSchema = Type.Object({
   systemReference: Type.String(),
   providerReference: Type.Union([Type.String(), Type.Null()]),
+  metadata: Type.Optional(Type.Record(Type.String(), Type.Unknown())), // Used by [SBI,]
 });
 export type UpstreamTransferStatusRequestDto = Static<
   typeof UpstreamTransferStatusRequestSchema

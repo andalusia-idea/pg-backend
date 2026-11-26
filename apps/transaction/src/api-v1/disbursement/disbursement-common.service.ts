@@ -40,6 +40,7 @@ import {
   BalanceSourceTypeEnum,
   INTERNAL_HOLDER_ID,
 } from '@app/balance';
+import { SbiService } from '../../upstream/sbi';
 
 /** Prisma's unique-constraint violation. */
 const UNIQUE_VIOLATION = 'P2002';
@@ -76,9 +77,6 @@ export class DisbursementCommonService {
     private readonly profileClient: ProfileClient,
     private readonly feeCalculateClient: FeeCalculateConfigClient,
     private readonly balanceService: BalanceService,
-
-    private readonly motionPayTransferService: MotionPayTransferService,
-    private readonly motionPayBillerService: MotionPayBillerService,
   ) {}
 
   readonly userRole = UserRoleEnum.MERCHANT;
@@ -110,9 +108,11 @@ export class DisbursementCommonService {
   ): number {
     if (ProviderNameEnum.MOTIONPAY === providerName) {
       if (PaymentMethodNameEnum.TRANSFERBANK === paymentMethodName) {
-        return this.motionPayTransferService.systemReferenceMaxLength;
+        return MotionPayTransferService.systemReferenceMaxLength;
       }
-      return this.motionPayBillerService.systemReferenceMaxLength;
+      return MotionPayBillerService.systemReferenceMaxLength;
+    } else if (ProviderNameEnum.SBI === providerName) {
+      return SbiService.systemReferenceMaxLength;
     }
 
     return DEFAULT_SYSTEM_REFERENCE_LENGTH;
