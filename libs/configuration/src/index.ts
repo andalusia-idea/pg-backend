@@ -15,3 +15,4 @@ export * from './principal.config';
 export * from './motionpay.config';
 export * from './jatelindo.config';
 export * from './sbi.config';
+export * from './nobu.config';

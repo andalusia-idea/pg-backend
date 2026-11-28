@@ -87,6 +87,7 @@ export const ProviderNameEnum = {
   TELEANJAR: 'TELEANJAR',
   JATELINDO: 'JATELINDO',
   SBI: 'SBI',
+  NOBU: 'NOBU',
   // INACASH: 'INACASH',
   // PDNT1: 'PDNT1',
   // ZIPAY: 'ZIPAY',

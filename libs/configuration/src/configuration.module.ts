@@ -12,6 +12,7 @@ import { JatelindoConfig } from './jatelindo.config';
 import { SettlementConfig } from './settlement.config';
 import { PrincipalConfig } from './principal.config';
 import { SbiConfig } from './sbi.config';
+import { NobuConfig } from './nobu.config';
 
 @Global()
 @Module({})
@@ -41,6 +42,7 @@ export class ConfigurationModule {
         MotionPayConfig,
         JatelindoConfig,
         SbiConfig,
+        NobuConfig,
       ],
       exports: [
         ConfigModule,
@@ -58,6 +60,7 @@ export class ConfigurationModule {
         MotionPayConfig,
         JatelindoConfig,
         SbiConfig,
+        NobuConfig,
       ],
     };
   }
