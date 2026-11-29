@@ -4,8 +4,8 @@ import { Injectable, Logger } from '@nestjs/common';
 
 import {
   NOBU_QRIS_ENDPOINT,
-  NOBU_RESPONSE_CODE_PATTERN,
   NOBU_TOKEN_CONTEXT,
+  NobuSignatureService,
 } from '../helper';
 import { TokenRedis, UpstreamToken } from '@app/redis';
 import { ProviderNameEnum } from '@app/microservice';
@@ -15,7 +15,6 @@ import {
   NobuTokenResponseDto,
 } from '../dto';
 import { firstValueFrom } from 'rxjs';
-import { NobuSignatureService } from '../helper/nobu.signature.service';
 import { AxiosError, AxiosRequestConfig } from 'axios';
 import { assertUpstreamSchema, UpstreamException } from '@app/upstream';
 
@@ -97,11 +96,14 @@ export class NobuQrisAuthService {
     if (error instanceof AxiosError) {
       if (error.response && error.response?.status === 401) {
         const responseCode: string = error.response.data.responseCode;
-        const match = responseCode.match(NOBU_RESPONSE_CODE_PATTERN);
-        if (!match) return false;
-        // const [, httpStatusCode, serviceCode, caseCode] = match;
-        const [, httpStatusCode, , caseCode] = match;
-        if (httpStatusCode === '401' && caseCode === '01') return true;
+        try {
+          const { httpStatusCode, caseCode } =
+            this.signatureService.parseResponseCode(responseCode);
+
+          if (httpStatusCode === '401' && caseCode === '01') return true;
+        } catch {
+          return false;
+        }
       }
     }
     return false;
@@ -163,10 +165,13 @@ export class NobuQrisAuthService {
       raw = response.data;
     } catch (error) {
       const axiosError = error as AxiosError;
+      const data = axiosError.response?.data as Record<string, unknown>;
       throw new UpstreamException(
         ProviderNameEnum.NOBU,
         `${context} request failed`,
         {
+          responseCode: data.responseCode,
+          responseMessage: data.responseMessage,
           status: axiosError.response?.status,
           response: axiosError.response?.data,
         },

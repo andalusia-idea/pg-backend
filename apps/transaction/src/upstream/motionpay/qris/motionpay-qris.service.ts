@@ -50,7 +50,7 @@ export class MotionPayQrisService {
    * way, and costs nothing — the generator applies our own house target on top
    * and takes whichever is smaller.
    */
-  readonly systemReferenceMaxLength = MOTIONPAY_EXTERNAL_ID_MAX_LENGTH;
+  static readonly systemReferenceMaxLength = MOTIONPAY_EXTERNAL_ID_MAX_LENGTH;
 
   async createQRIS(
     dto: UpstreamQrisRequestDto,
@@ -193,14 +193,14 @@ export class MotionPayQrisService {
   async getQrisStatus(
     dto: UpstreamQrisStatusRequestDto,
   ): Promise<UpstreamQrisStatusResponseDto> {
-    const raw = await this.request('getQrisStatus', {
+    const raw = await this.request(this.getQrisStatus.name, {
       method: 'GET',
       url: `${MOTIONPAY_QRIS_ENDPOINT.QRIS_PAYMENT_STATUS}/${encodeURIComponent(dto.providerReference)}`,
     });
 
     const parsed = assertUpstreamSchema<MotionPayQrisStatusResponseDto>(
       ProviderNameEnum.MOTIONPAY,
-      'getQrisStatus',
+      this.getQrisStatus.name,
       MotionPayQrisStatusResponseSchema,
       raw,
     );
@@ -211,7 +211,7 @@ export class MotionPayQrisService {
     ) {
       throw new UpstreamException(
         ProviderNameEnum.MOTIONPAY,
-        `getQrisStatus rejected: ${parsed.status.message}`,
+        `${this.getQrisStatus.name} rejected: ${parsed.status.message}`,
         { status: parsed.status, transactionId: dto.providerReference },
       );
     }
@@ -219,7 +219,7 @@ export class MotionPayQrisService {
     const data = parsed.data;
 
     return {
-      merchantReference: data.external_id,
+      systemReference: data.external_id,
       providerReference: data.transaction_id,
       // The full mapper, not a bare status lookup: MotionPay has no EXPIRED
       // state, so an expiry only becomes visible by combining the status with

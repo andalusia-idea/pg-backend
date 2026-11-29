@@ -19,6 +19,7 @@ import {
 } from '../transaction.helper';
 import { PurchaseCommonService } from './purchase-common.service';
 import { CreateQrisDataDto, CreateQrisRequestDto } from './purchase.dto';
+import { NobuQrisService } from '../../upstream/nobu/qris/nobu-qris.service';
 
 /**
  * Pay-in by dynamic QRIS.
@@ -37,6 +38,7 @@ export class PurchaseQrisService {
 
     private readonly common: PurchaseCommonService,
     private readonly motionPayQrisService: MotionPayQrisService,
+    private readonly nobuService: NobuQrisService,
   ) {}
 
   private readonly paymentMethodName = PaymentMethodNameEnum.QRIS;
@@ -123,7 +125,9 @@ export class PurchaseQrisService {
   private systemReferenceMaxLength(providerName: ProviderNameEnum): number {
     switch (providerName) {
       case ProviderNameEnum.MOTIONPAY:
-        return this.motionPayQrisService.systemReferenceMaxLength;
+        return MotionPayQrisService.systemReferenceMaxLength;
+      case ProviderNameEnum.NOBU:
+        return NobuQrisService.systemReferenceMaxLength;
       default:
         // Routing sent us somewhere we have no client for. `callUpstream` is
         // where that gets reported properly; all we need here is a length that
@@ -184,6 +188,9 @@ export class PurchaseQrisService {
 
     if (ProviderNameEnum.MOTIONPAY === providerName)
       return this.motionPayQrisService.createQRIS(request);
+
+    if (ProviderNameEnum.NOBU === providerName)
+      return this.nobuService.createQris(request);
 
     this.logger.error({
       msg: 'No payin client for routed provider',
