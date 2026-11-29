@@ -5,7 +5,14 @@ import {
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
-import { CheckPolicies } from '../../auth/decorator';
+import {
+  AGENT_READ_ROLES,
+  BALANCE_AGGREGATE_ROLES,
+  DASHBOARD_ROLES,
+} from '../../auth/auth.constant';
+import { CheckPolicies, CurrentAuthInfo, Roles } from '../../auth/decorator';
+import { AuthInfoDto } from '../../auth/dto/auth-info.dto';
+import { CallerScopeService } from '../../auth/scope';
 import { BalanceService } from './balance.service';
 import {
   BalanceAgentDto,
@@ -22,11 +29,17 @@ import {
 @ApiBearerAuth()
 @Controller('balance')
 export class BalanceController {
-  constructor(private readonly balanceService: BalanceService) {}
+  constructor(
+    private readonly balanceService: BalanceService,
+    private readonly callerScope: CallerScopeService,
+  ) {}
 
   // Static segments must precede `:id` routes so Express does not treat
   // "aggregate" as an id.
+
+  /** The house's own money - its profit - so admins only. */
   @Get('aggregate/internal')
+  @Roles(...BALANCE_AGGREGATE_ROLES)
   @CheckPolicies()
   @ApiOperation({ summary: 'Internal (house) balance' })
   @ApiOkResponse({ type: BalanceDto })
@@ -35,6 +48,7 @@ export class BalanceController {
   }
 
   @Get('aggregate/merchant')
+  @Roles(...BALANCE_AGGREGATE_ROLES)
   @CheckPolicies()
   @ApiOperation({ summary: 'Total balance across all merchants' })
   @ApiOkResponse({ type: BalanceDto })
@@ -43,6 +57,7 @@ export class BalanceController {
   }
 
   @Get('aggregate/agent')
+  @Roles(...BALANCE_AGGREGATE_ROLES)
   @CheckPolicies()
   @ApiOperation({ summary: 'Total balance across all agents' })
   @ApiOkResponse({ type: BalanceDto })
@@ -50,23 +65,31 @@ export class BalanceController {
     return this.balanceService.aggregateBalanceAgent();
   }
 
+  /** A MERCHANT may read its own, an AGENT the merchants it holds a share in. */
   @Get('merchant/:merchantId')
+  @Roles(...DASHBOARD_ROLES)
   @CheckPolicies()
   @ApiOperation({ summary: 'Balance for one merchant' })
   @ApiOkResponse({ type: BalanceMerchantDto })
-  merchantBalance(
+  async merchantBalance(
+    @CurrentAuthInfo() authInfo: AuthInfoDto,
     @Param('merchantId', ParseIntPipe) merchantId: number,
   ): Promise<BalanceMerchantDto> {
+    await this.callerScope.assertCanReadMerchant(authInfo, merchantId);
     return this.balanceService.checkBalanceMerchant(merchantId);
   }
 
+  /** An AGENT may only read its own. */
   @Get('agent/:agentId')
+  @Roles(...AGENT_READ_ROLES)
   @CheckPolicies()
   @ApiOperation({ summary: 'Balance for one agent' })
   @ApiOkResponse({ type: BalanceAgentDto })
   agentBalance(
+    @CurrentAuthInfo() authInfo: AuthInfoDto,
     @Param('agentId', ParseIntPipe) agentId: number,
   ): Promise<BalanceAgentDto> {
+    this.callerScope.assertCanReadAgent(authInfo, agentId);
     return this.balanceService.checkBalanceAgent(agentId);
   }
 }

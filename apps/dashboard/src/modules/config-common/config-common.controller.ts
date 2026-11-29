@@ -5,7 +5,8 @@ import {
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
-import { CheckPolicies } from '../../auth/decorator';
+import { DASHBOARD_ROLES } from '../../auth/auth.constant';
+import { CheckPolicies, Roles } from '../../auth/decorator';
 import { ConfigCommonService } from './config-common.service';
 import { CommonDto } from './dto/common.dto';
 import { FilterCommonDto } from './dto/filter-common.dto';
@@ -16,7 +17,9 @@ import { FilterCommonDto } from './dto/filter-common.dto';
 export class ConfigCommonController {
   constructor(private readonly configCommonService: ConfigCommonService) {}
 
+  /** Reference lists every dashboard screen uses; no per-caller data. */
   @Get('div')
+  @Roles(...DASHBOARD_ROLES)
   @CheckPolicies()
   @ApiOperation({ summary: 'Dropdown options for a given div' })
   @ApiOkResponse({ type: CommonDto, isArray: true })

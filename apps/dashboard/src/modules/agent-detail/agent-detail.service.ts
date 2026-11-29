@@ -41,9 +41,17 @@ export class AgentDetailService {
     return agents.map((agent) => this.toDto(agent));
   }
 
-  async findAllNames(): Promise<AgentNameDto[]> {
+  /**
+   * @param userIds Limits the list to these agents when given - the caller's
+   *   scope, from `CallerScopeService.agentIdsForDropdown`. `undefined` lists
+   *   every agent.
+   */
+  async findAllNames(userIds?: number[]): Promise<AgentNameDto[]> {
     const agents = await this.prismaSlave.agentDetail.findMany({
-      where: { deletedAt: null },
+      where: {
+        deletedAt: null,
+        ...(userIds ? { userId: { in: userIds } } : {}),
+      },
       select: { id: true, userId: true, fullname: true },
       orderBy: { fullname: 'asc' },
     });

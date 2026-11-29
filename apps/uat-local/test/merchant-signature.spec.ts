@@ -3,7 +3,7 @@ import { Pool } from 'pg';
 import { AuthDto } from 'apps/dashboard/src/auth/dto/auth.dto';
 import {
   login,
-  loginAgentInternal,
+  loginSuperAdmin,
   MERCHANT_1,
   MERCHANT_PASSWORD,
   MERCHANTS,
@@ -82,9 +82,10 @@ describe('merchant signature', () => {
     // only registering when that fails is what keeps this spec runnable on its
     // own, whether or not an injection run has been through.
     merchant = await login(MERCHANT_1, MERCHANT_PASSWORD).catch(async () => {
-      const agentInternal = await loginAgentInternal();
+      // SUPER_ADMIN or ADMIN only since D29 part 3; agents get a 403.
+      const superAdmin = await loginSuperAdmin();
       await merchantRegister(
-        agentInternal,
+        superAdmin,
         MERCHANTS.find((m) => m.email === MERCHANT_1)!,
       );
       return login(MERCHANT_1, MERCHANT_PASSWORD);

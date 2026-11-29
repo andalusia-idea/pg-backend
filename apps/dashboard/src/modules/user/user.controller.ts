@@ -9,6 +9,7 @@ import {
 } from '@nestjs/swagger';
 import {
   AGENT_ADMIN_ROLES,
+  DASHBOARD_ROLES,
   MERCHANT_REGISTRAR_ROLES,
 } from '../../auth/auth.constant';
 import { CheckPolicies, CurrentAuthInfo, Roles } from '../../auth/decorator';
@@ -29,8 +30,9 @@ export class UserController {
     private readonly userProfileService: UserProfileService,
   ) {}
 
-  /** Any authenticated role - returns only the caller's own profile. */
+  /** Any dashboard role - returns only the caller's own profile. */
   @Get('profile')
+  @Roles(...DASHBOARD_ROLES)
   @CheckPolicies()
   @ApiOperation({ summary: "The signed-in user's profile" })
   @ApiOkResponse({ type: ProfileDto })
@@ -38,6 +40,7 @@ export class UserController {
     return this.userProfileService.profile(authInfo);
   }
 
+  /** SUPER_ADMIN and ADMIN only; agents no longer register merchants (D29). */
   @Post('admin/register-merchant')
   @Roles(...MERCHANT_REGISTRAR_ROLES)
   @CheckPolicies()
@@ -45,10 +48,9 @@ export class UserController {
   @ApiBody({ type: CreateMerchantDto })
   @ApiCreatedResponse({ type: ResponseDto })
   async registerMerchant(
-    @CurrentAuthInfo() authInfo: AuthInfoDto,
     @Body() dto: CreateMerchantDto,
   ): Promise<ResponseDto<null>> {
-    await this.userService.registerMerchant(authInfo, dto);
+    await this.userService.registerMerchant(dto);
     return new ResponseDto({ status: ResponseStatus.CREATED });
   }
 

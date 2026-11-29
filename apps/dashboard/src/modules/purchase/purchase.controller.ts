@@ -6,7 +6,13 @@ import {
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
-import { CheckPolicies } from '../../auth/decorator';
+import {
+  DASHBOARD_ROLES,
+  TRANSACTION_OPERATOR_ROLES,
+} from '../../auth/auth.constant';
+import { CheckPolicies, CurrentAuthInfo, Roles } from '../../auth/decorator';
+import { AuthInfoDto } from '../../auth/dto/auth-info.dto';
+import { CallerScopeService } from '../../auth/scope';
 import { Page, Pagination } from '../../shared/pagination';
 import type { Pageable } from '../../shared/pagination';
 import { ResponseDto, ResponseStatus } from '../../shared/response.dto';
@@ -19,17 +25,27 @@ import { PurchaseService } from './purchase.service';
 @ApiBearerAuth()
 @Controller('transactions/purchase')
 export class PurchaseController {
-  constructor(private readonly purchaseService: PurchaseService) {}
+  constructor(
+    private readonly purchaseService: PurchaseService,
+    private readonly callerScope: CallerScopeService,
+  ) {}
 
+  /** A MERCHANT only ever gets its own rows, an AGENT its merchants'. */
   @Get()
+  @Roles(...DASHBOARD_ROLES)
   @CheckPolicies()
   @ApiOperation({ summary: 'Purchase transactions (defaults to last 7 days)' })
   @ApiOkResponse({ type: PurchaseTransactionDto, isArray: true })
-  findAll(
+  async findAll(
+    @CurrentAuthInfo() authInfo: AuthInfoDto,
     @Pagination() pageable: Pageable,
     @Query() filter: FilterTransactionDto,
   ): Promise<Page<PurchaseTransactionDto>> {
-    return this.purchaseService.findAll(pageable, filter);
+    const merchantIds = await this.callerScope.merchantIdsForList(
+      authInfo,
+      filter.merchantId,
+    );
+    return this.purchaseService.findAll(pageable, filter, merchantIds);
   }
 
   /**
@@ -38,6 +54,7 @@ export class PurchaseController {
    * implemented.
    */
   @Post('resend-callback')
+  @Roles(...TRANSACTION_OPERATOR_ROLES)
   @CheckPolicies()
   @ApiOperation({
     summary: "Resend this purchase's provider callback (stub)",
@@ -52,6 +69,7 @@ export class PurchaseController {
 
   /** STUB - see docs/dashboard-migration.md §2.3, row 43. */
   @Post('refresh-status')
+  @Roles(...TRANSACTION_OPERATOR_ROLES)
   @CheckPolicies()
   @ApiOperation({
     summary: "Re-poll the provider for this purchase's status (stub)",
@@ -66,6 +84,7 @@ export class PurchaseController {
 
   /** STUB - see docs/dashboard-migration.md §2.3, row 44. */
   @Post('notify-merchant')
+  @Roles(...TRANSACTION_OPERATOR_ROLES)
   @CheckPolicies()
   @ApiOperation({
     summary: "Re-send this purchase's webhook to the merchant (stub)",

@@ -17,9 +17,16 @@ export class WithdrawService {
     private readonly prismaSlave: PrismaClient,
   ) {}
 
+  /**
+   * @param holderIds The caller's scope from
+   *   `CallerScopeService.withdrawHolderIdsForList`, already narrowed by
+   *   `filter.merchantId`. `undefined` means no restriction; an empty array
+   *   means nothing, and still has to be applied.
+   */
   async findAll(
     pageable: Pageable,
     filter: FilterTransactionDto,
+    holderIds?: number[],
   ): Promise<Page<WithdrawTransactionDto>> {
     const where: Prisma.WithdrawTransactionWhereInput = {
       deletedAt: null,
@@ -27,8 +34,9 @@ export class WithdrawService {
     };
 
     // WithdrawTransaction has no merchantId; the holder is userId + userRole,
-    // so the shared `merchantId` filter maps onto userId here.
-    if (filter.merchantId) where.userId = filter.merchantId;
+    // so the shared `merchantId` filter - folded into holderIds by the
+    // controller - maps onto userId here.
+    if (holderIds) where.userId = { in: holderIds };
     if (filter.providerName) where.providerName = filter.providerName;
     if (filter.paymentMethodName) {
       where.paymentMethodName = filter.paymentMethodName;

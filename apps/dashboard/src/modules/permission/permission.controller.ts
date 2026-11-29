@@ -5,22 +5,25 @@ import {
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
-import { CheckPolicies } from '../../auth/decorator';
+import { DASHBOARD_ROLES } from '../../auth/auth.constant';
+import { CheckPolicies, Roles } from '../../auth/decorator';
 import { PermissionDto } from './dto/permission.dto';
 import { PermissionService } from './permission.service';
 
+/**
+ * Open to every dashboard role, not just admins: the frontend calls this on
+ * login to build its CASL ability and render the menu, so restricting it would
+ * leave agent and merchant sessions with no navigation at all. Splitting it
+ * into a management list and a caller-scoped one is D8 in
+ * docs/engine/dashboard-migration.md.
+ */
 @ApiTags('Permissions')
 @ApiBearerAuth()
+@Roles(...DASHBOARD_ROLES)
 @Controller('permissions')
 export class PermissionController {
   constructor(private readonly permissionService: PermissionService) {}
 
-  /**
-   * Deliberately open to every authenticated role, not gated with @Roles:
-   * the frontend calls this on login to build its CASL ability and render the
-   * menu, so restricting it to admins would leave agent and merchant sessions
-   * with no navigation at all. See the finding in docs/dashboard-migration.md.
-   */
   @Get()
   @CheckPolicies()
   @ApiOperation({ summary: 'List all permissions' })

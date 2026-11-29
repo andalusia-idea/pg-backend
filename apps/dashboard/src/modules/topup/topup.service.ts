@@ -16,16 +16,23 @@ export class TopupService {
     private readonly prismaSlave: PrismaClient,
   ) {}
 
+  /**
+   * @param merchantIds The caller's scope from
+   *   `CallerScopeService.merchantIdsForList`, already narrowed by
+   *   `filter.merchantId`. `undefined` means no restriction; an empty array
+   *   means nothing, and still has to be applied.
+   */
   async findAll(
     pageable: Pageable,
     filter: FilterTransactionDto,
+    merchantIds?: number[],
   ): Promise<Page<TopupTransactionDto>> {
     const where: Prisma.TopUpTransactionWhereInput = {
       deletedAt: null,
       createdAt: resolveDateRange(filter.from, filter.to),
     };
 
-    if (filter.merchantId) where.merchantId = filter.merchantId;
+    if (merchantIds) where.merchantId = { in: merchantIds };
     if (filter.providerName) where.providerName = filter.providerName;
     if (filter.paymentMethodName) {
       where.paymentMethodName = filter.paymentMethodName;

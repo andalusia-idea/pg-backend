@@ -267,11 +267,12 @@ describe('base fee', () => {
     );
     expect(await rejection(baseFeeFindAll(agentInternal))).toContain('-> 403');
 
-    // The operational read is a different endpoint on purpose and carries only
-    // @CheckPolicies(), which enforces nothing yet - so the same principal gets
-    // through there. That asymmetry is the reason both endpoints exist.
-    const resConfig = await feeConfigFindAll(agentInternal);
-    expect(resConfig.statusCode).toEqual(HttpStatus.OK);
-    expect(resConfig.data).toBeTruthy();
+    // The operational read is a different endpoint on purpose: GET fee/config
+    // is open to SUPER_ADMIN, ADMIN and MERCHANT (BASE_FEE_READ_ROLES), not to
+    // an agent - an agent must not see the provider rates behind the fees it
+    // earns a share of.
+    expect(await rejection(feeConfigFindAll(agentInternal))).toContain(
+      '-> 403',
+    );
   });
 });

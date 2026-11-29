@@ -29,7 +29,7 @@
  *    That is also how to make a merchant route to a particular upstream: there
  *    is no switch for it, only which base fee its own row points at.
  *
- * 2. **`merchantAgentShareholderUpsert(agentInternal, merchantId, holders)`**
+ * 2. **`merchantAgentShareholderUpsert(admin, merchantId, holders)`**
  *    for any merchant given a non-zero agent fee.
  *
  *    An agent fee with no shareholder row is money owed to nobody - the fee
@@ -90,7 +90,6 @@ import {
   AGENTS,
   baseFeeFindAll,
   login,
-  loginAgentInternal,
   loginSuperAdmin,
   MERCHANT_FEES,
   MERCHANT_PASSWORD,
@@ -100,12 +99,10 @@ import {
   MERCHANTS,
   UpsertMerchantAgentShareholderBody,
   UpsertMerchantFeeBody,
-  ZERO_PERCENT,
 } from 'apps/uat-local/src/helper';
 
 describe('inject merchant fee', () => {
   let superAdmin: AuthDto;
-  let agentInternal: AuthDto;
 
   const adminAuthDtoByEmail: Map<string, AuthDto> = new Map();
   const merchantAuthDtoByEmail: Map<string, AuthDto> = new Map();
@@ -143,9 +140,6 @@ describe('inject merchant fee', () => {
     superAdmin = await loginSuperAdmin();
     expect(superAdmin.token).toBeTruthy();
     expect(superAdmin.authInfo.userId).toBeGreaterThan(0);
-    agentInternal = await loginAgentInternal();
-    expect(agentInternal.token).toBeTruthy();
-    expect(agentInternal.authInfo.userId).toBeGreaterThan(0);
   });
 
   it('1. register admin', async () => {
@@ -282,19 +276,17 @@ describe('inject merchant fee', () => {
         expect(shared.percentagePerAgent).toEqual(value.percentagePerAgent);
       });
 
-      // The stored set is the fixture *plus* one row the fixture never sends:
-      // `registerMerchant` writes the registering agent - agentinternal - as a
-      // shareholder at 0%. The lookup above is by agentId, so on its own it
-      // would never notice an extra row, and a change that started giving that
-      // row a real percentage would move money without failing anything.
+      // The stored set is exactly the fixture. `registerMerchant` used to add
+      // the registering agent - agentinternal - as a shareholder at 0%; since
+      // D29 part 3 merchants are registered by an admin and get no
+      // shareholder row of their own. The lookup above is by agentId, so on
+      // its own it would never notice an extra row, and a row nobody posted
+      // could move money without failing anything.
       const stored = resFindAllMerchantFee.data!.agentShareholders ?? [];
       const expectedIds = new Set(expected.map((v) => v.agentId));
       const extra = stored.filter((s) => !expectedIds.has(s.agentId));
 
-      expect(extra.map((s) => s.agentId)).toEqual([
-        agentInternal.authInfo.userId,
-      ]);
-      expect(extra[0].percentagePerAgent).toEqual(ZERO_PERCENT);
+      expect(extra).toEqual([]);
 
       // MERCHANT_4 has no agents, so its stored percentages total 0 rather
       // than 100 - correct, because its fee rows carry no agent cut on any

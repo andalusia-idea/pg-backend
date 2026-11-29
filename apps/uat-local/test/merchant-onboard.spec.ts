@@ -182,7 +182,7 @@ const merchantFeeFor = (
     !agentCut || isZero(base.feeProviderPercentage) ? '0' : '0.2',
 });
 
-/// merchant onboard by AgentInternal
+/// merchant onboard by the super admin, with agentinternal as the merchants' agent
 describe('merchant onboard', () => {
   let agentInternal: AuthDto;
   let superAdmin: AuthDto;
@@ -212,7 +212,9 @@ describe('merchant onboard', () => {
    * merchants.
    */
   it('register', async () => {
-    const token = agentInternal.token;
+    // Since D29 part 3 only SUPER_ADMIN and ADMIN may register a merchant;
+    // agentinternal, which used to, gets a 403.
+    const token = superAdmin.token;
     for (const m of MERCHANTS) {
       const res = await registerMerchant(token, m);
       expect(res.statusCode).toEqual(201);
@@ -293,7 +295,7 @@ describe('merchant onboard', () => {
         method: 'POST',
         url: `/api/v1/merchant/${merchantId}/provider`,
         data: body,
-        headers: bearer(agentInternal),
+        headers: bearer(superAdmin),
       });
 
       expect(res.statusCode).toEqual(201);
@@ -306,9 +308,10 @@ describe('merchant onboard', () => {
    *
    * Without this merchant2's `feeAgentFixed` / `feeAgentPercentage` would be
    * deducted with nowhere to go - the fee says an agent is owed and no row says
-   * which one. `agentinternal` takes the whole 100% because it is the principal
-   * that registered these merchants, which is the same shape configDevSeed uses
-   * for its own agent-internal merchant.
+   * which one. `agentinternal` takes the whole 100% because it is the internal
+   * team's own agent - the same shape configDevSeed uses for its own
+   * agent-internal merchant. The super admin posts it: merchant terms are
+   * `MERCHANT_TERMS_ROLES`, which an agent is not in.
    *
    * The batch must total **exactly** 100: `assertShareholderPercentagesTotal`
    * sums the non-delete entries of the request, not the stored set, so a
@@ -339,7 +342,7 @@ describe('merchant onboard', () => {
         method: 'POST',
         url: `/api/v1/merchant/${merchantIdByEmail.get(plan.email)!}/agent-shareholder`,
         data: body,
-        headers: bearer(agentInternal),
+        headers: bearer(superAdmin),
       });
 
       expect(res.statusCode).toEqual(201);
@@ -354,7 +357,7 @@ describe('merchant onboard', () => {
       const res = await callDashboard<MerchantConfigDto>({
         method: 'GET',
         url: `/api/v1/merchant/${merchantId}/config`,
-        headers: bearer(agentInternal),
+        headers: bearer(superAdmin),
       });
 
       const fees = res.data!.fees;
@@ -428,7 +431,7 @@ describe('merchant onboard', () => {
     const res = await callDashboard<MerchantConfigDto>({
       method: 'GET',
       url: `/api/v1/merchant/${merchantId}/config`,
-      headers: bearer(agentInternal),
+      headers: bearer(superAdmin),
     });
 
     expect(res.data!.fees.length).toBeGreaterThan(0);

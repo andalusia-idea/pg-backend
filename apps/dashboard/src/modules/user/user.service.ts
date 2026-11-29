@@ -2,7 +2,6 @@ import { PRISMA_MASTER_PROVIDER_KEY } from '@app/prisma';
 import { PrismaClient } from '@dashboard/prisma';
 import { Inject, Injectable } from '@nestjs/common';
 import { AuthHelper } from '../../auth/auth.helper';
-import { AuthInfoDto } from '../../auth/dto/auth-info.dto';
 import { CreateAgentDto } from './dto/create-agent.dto';
 import { CreateMerchantDto } from './dto/create-merchant.dto';
 import {
@@ -29,11 +28,14 @@ export class UserService {
    * after the auth transaction committed, so a config failure left an orphaned
    * user with no merchant config. The dashboard spans both schemas, so the whole
    * thing is one atomic unit.
+   *
+   * No `AgentShareholder` row is created. That row used to go to the registering
+   * agent at 0%, back when agents registered merchants; since D29 part 3 only
+   * SUPER_ADMIN and ADMIN can (`MERCHANT_REGISTRAR_ROLES`), and an admin has no
+   * agent row to give it to. Shareholders are added afterwards by an admin, on
+   * the merchant's shareholder tab.
    */
-  async registerMerchant(
-    authInfo: AuthInfoDto,
-    dto: CreateMerchantDto,
-  ): Promise<void> {
+  async registerMerchant(dto: CreateMerchantDto): Promise<void> {
     const hashedPassword = await AuthHelper.hashPassword(dto.password);
 
     await this.prismaMaster.$transaction(async (tx) => {
@@ -104,29 +106,6 @@ export class UserService {
           effectiveFrom: DateHelper.nowAtApiPrecision(),
         },
       });
-
-      // Merchants are onboarded by their agent (the internal team signs in as
-      // an "AgentInternal" agent to do it), so this normally holds and the
-      // shareholder row is always created.
-      //
-      // @Roles(...MERCHANT_REGISTRAR_ROLES) now enforces AGENT on this
-      // endpoint, but the check stays: RolesGuard lets SUPER_ADMIN through any
-      // @Roles() as a wildcard, and a SUPER_ADMIN caller has no config.Agent
-      // row. Without this, that caller would hit a foreign key violation on
-      // agentId instead of simply not getting a shareholder.
-      const registrarIsAgent = await tx.agent.findUnique({
-        where: { id: authInfo.userId },
-        select: { id: true },
-      });
-      if (registrarIsAgent) {
-        await tx.agentShareholder.create({
-          data: {
-            agentId: authInfo.userId,
-            merchantId: user.id,
-            percentagePerAgent: 0,
-          },
-        });
-      }
     });
   }
 

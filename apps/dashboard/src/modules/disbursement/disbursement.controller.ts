@@ -6,7 +6,13 @@ import {
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
-import { CheckPolicies } from '../../auth/decorator';
+import {
+  DASHBOARD_ROLES,
+  TRANSACTION_OPERATOR_ROLES,
+} from '../../auth/auth.constant';
+import { CheckPolicies, CurrentAuthInfo, Roles } from '../../auth/decorator';
+import { AuthInfoDto } from '../../auth/dto/auth-info.dto';
+import { CallerScopeService } from '../../auth/scope';
 import { Page, Pagination } from '../../shared/pagination';
 import type { Pageable } from '../../shared/pagination';
 import { ResponseDto, ResponseStatus } from '../../shared/response.dto';
@@ -19,19 +25,29 @@ import { DisbursementTransactionDto } from './dto/disbursement-transaction.dto';
 @ApiBearerAuth()
 @Controller('transactions/disbursement')
 export class DisbursementController {
-  constructor(private readonly disbursementService: DisbursementService) {}
+  constructor(
+    private readonly disbursementService: DisbursementService,
+    private readonly callerScope: CallerScopeService,
+  ) {}
 
+  /** A MERCHANT only ever gets its own rows, an AGENT its merchants'. */
   @Get()
+  @Roles(...DASHBOARD_ROLES)
   @CheckPolicies()
   @ApiOperation({
     summary: 'Disbursement transactions (defaults to last 7 days)',
   })
   @ApiOkResponse({ type: DisbursementTransactionDto, isArray: true })
-  findAll(
+  async findAll(
+    @CurrentAuthInfo() authInfo: AuthInfoDto,
     @Pagination() pageable: Pageable,
     @Query() filter: FilterTransactionDto,
   ): Promise<Page<DisbursementTransactionDto>> {
-    return this.disbursementService.findAll(pageable, filter);
+    const merchantIds = await this.callerScope.merchantIdsForList(
+      authInfo,
+      filter.merchantId,
+    );
+    return this.disbursementService.findAll(pageable, filter, merchantIds);
   }
 
   /**
@@ -40,6 +56,7 @@ export class DisbursementController {
    * implemented.
    */
   @Post('resend-callback')
+  @Roles(...TRANSACTION_OPERATOR_ROLES)
   @CheckPolicies()
   @ApiOperation({
     summary: "Resend this disbursement's provider callback (stub)",
@@ -54,6 +71,7 @@ export class DisbursementController {
 
   /** STUB - see docs/dashboard-migration.md §2.3, row 46. */
   @Post('refresh-status')
+  @Roles(...TRANSACTION_OPERATOR_ROLES)
   @CheckPolicies()
   @ApiOperation({
     summary: "Re-poll the provider for this disbursement's status (stub)",
@@ -68,6 +86,7 @@ export class DisbursementController {
 
   /** STUB - see docs/dashboard-migration.md §2.3, row 47. */
   @Post('notify-merchant')
+  @Roles(...TRANSACTION_OPERATOR_ROLES)
   @CheckPolicies()
   @ApiOperation({
     summary: "Re-send this disbursement's webhook to the merchant (stub)",

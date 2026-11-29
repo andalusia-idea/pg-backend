@@ -29,13 +29,10 @@ export class RolesGuard implements CanActivate {
     if (!authInfo) throw ApiError.unauthorized();
 
     // SUPER_ADMIN satisfies every @Roles(), including one added specifically to
-    // exclude it. Two consequences worth keeping in mind:
-    //
-    //  - AGENT_ADMIN_ROLES lists SUPER_ADMIN explicitly while this grants it
-    //    implicitly. The lists are therefore descriptive, not exhaustive - do
-    //    not read the absence of SUPER_ADMIN from a @Roles() as a denial.
-    //  - It reaches an endpoint with no config.Agent row behind it, which is
-    //    why user.service's registrarIsAgent check cannot be removed.
+    // exclude it. The role lists in auth.constant.ts name SUPER_ADMIN where it
+    // is meant to be, but they are descriptive, not exhaustive - do not read
+    // the absence of SUPER_ADMIN from a @Roles() as a denial. Which rows a
+    // permitted role then sees is CallerScopeService's job, not this guard's.
     if (authInfo.role === ROLE.SUPER_ADMIN) return true;
 
     if (!requiredRoles.includes(authInfo.role)) {

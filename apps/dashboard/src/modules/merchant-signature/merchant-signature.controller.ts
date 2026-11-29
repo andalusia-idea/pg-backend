@@ -6,7 +6,8 @@ import {
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
-import { CheckPolicies, CurrentAuthInfo } from '../../auth/decorator';
+import { MERCHANT_INTEGRATION_ROLES } from '../../auth/auth.constant';
+import { CheckPolicies, CurrentAuthInfo, Roles } from '../../auth/decorator';
 import { AuthInfoDto } from '../../auth/dto/auth-info.dto';
 import { ResponseDto, ResponseStatus } from '../../shared/response.dto';
 import { MerchantSignatureStatusDto } from './dto/merchant-signature-status.dto';
@@ -14,8 +15,10 @@ import { RegisterWebhookUrlDto } from './dto/register-webhook-url.dto';
 import { UpdateAllowedIpsDto } from './dto/update-allowed-ips.dto';
 import { MerchantSignatureService } from './merchant-signature.service';
 
+/** Every route acts on the caller's own merchant, read from the token. */
 @ApiTags('Merchant Signature')
 @ApiBearerAuth()
+@Roles(...MERCHANT_INTEGRATION_ROLES)
 @Controller('merchant-signature')
 export class MerchantSignatureController {
   constructor(

@@ -1,20 +1,22 @@
 /**
  * Step 04 - merchants.
  *
- * After agents, because a merchant is registered by one. Before 05, which gives
- * these merchants the fee rows they need to transact at all.
+ * After agents, so that step 05 has agents to name as these merchants'
+ * shareholders. Before 05, which gives these merchants the fee rows they need
+ * to transact at all.
  *
  * ## What to inject
  *
- * **`merchantRegister(agentInternal, merchant)`** for each of `MERCHANTS` in
+ * **`merchantRegister(superAdmin, merchant)`** for each of `MERCHANTS` in
  * `src/helper/constant.ts`.
  *
  * Registered through the **real admin path** rather than reusing the seeded
- * `merchant1@example.com` fixtures, which is possible because the named
- * principals landed: `agentinternal` is `config.Agent` 22 and can sign in.
- * `registerMerchant` writes the `auth.User`, the detail row, the
- * `config.Merchant` row and a default `MerchantSettlementPolicy` in one
- * transaction.
+ * `merchant1@example.com` fixtures. Since D29 part 3 only SUPER_ADMIN and
+ * ADMIN may register a merchant (`MERCHANT_REGISTRAR_ROLES`); `agentinternal`,
+ * which used to do it, now gets a 403. `registerMerchant` writes the
+ * `auth.User`, the detail row, the `config.Merchant` row and a default
+ * `MerchantSettlementPolicy` in one transaction - and no shareholder row, which
+ * step 05 adds.
  *
  * ## Ids
  *
@@ -51,7 +53,6 @@ import { AuthDto } from 'apps/dashboard/src/auth/dto/auth.dto';
 import { ResponseStatus } from 'apps/dashboard/src/shared/response.dto';
 import {
   login,
-  loginAgentInternal,
   loginSuperAdmin,
   MERCHANT_PASSWORD,
   merchantRegister,
@@ -62,20 +63,16 @@ import {
 
 describe('inject merchant onboard', () => {
   let superAdmin: AuthDto;
-  let agentInternal: AuthDto;
 
   beforeAll(async () => {
     superAdmin = await loginSuperAdmin();
     expect(superAdmin.token).toBeTruthy();
     expect(superAdmin.authInfo.userId).toBeGreaterThan(0);
-    agentInternal = await loginAgentInternal();
-    expect(agentInternal.token).toBeTruthy();
-    expect(agentInternal.authInfo.userId).toBeGreaterThan(0);
   });
 
   it('1. register merchant', async () => {
     for (const m of MERCHANTS) {
-      const res = await merchantRegister(agentInternal, m);
+      const res = await merchantRegister(superAdmin, m);
       expect(res.statusCode).toEqual(HttpStatus.CREATED);
       expect(res.status).toBe(ResponseStatus.CREATED);
     }

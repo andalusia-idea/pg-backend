@@ -476,13 +476,11 @@ export const MERCHANT_FEES = (): Map<string, UpsertMerchantFeeBody[]> => {
 /**
  * Who splits the agent cut, per merchant.
  *
- * **This is not the whole stored set.** `registerMerchant` writes the
- * registering agent - `agentinternal` - as a shareholder at `0.0000%` before
- * any of this is posted, so every merchant carries one row more than its
- * fixture declares. Verified against the injected database. It is left out
- * here because the fixture describes what step 05 *sends*, and sending that
- * row would be re-stating something onboarding already did; step 05 asserts
- * its presence instead.
+ * **This is the whole stored set.** `registerMerchant` used to write the
+ * registering agent - `agentinternal` - as an extra shareholder at `0.0000%`.
+ * Since D29 part 3 merchants are registered by an admin and get no
+ * shareholder row of their own, so a merchant carries exactly the rows its
+ * fixture declares, and step 05 asserts there is nothing more.
  *
  * MERCHANT_4 is the no-agent case, and the stored percentages for it therefore
  * total `0`, not `100`. That is consistent rather than broken: its

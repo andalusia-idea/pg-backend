@@ -6,7 +6,8 @@ import {
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
-import { CheckPolicies } from '../../auth/decorator';
+import { TRANSACTION_OPERATOR_ROLES } from '../../auth/auth.constant';
+import { CheckPolicies, Roles } from '../../auth/decorator';
 import { Page, Pagination } from '../../shared/pagination';
 import type { Pageable } from '../../shared/pagination';
 import { ResponseDto, ResponseStatus } from '../../shared/response.dto';
@@ -15,8 +16,10 @@ import { FilterSettlementDto } from './dto/filter-settlement.dto';
 import { SettleUnsettledDto } from './dto/settle-unsettled.dto';
 import { SettlementService } from './settlement.service';
 
+/** Every merchant's settled and unsettled money at once, so admins only. */
 @ApiTags('Settlement')
 @ApiBearerAuth()
+@Roles(...TRANSACTION_OPERATOR_ROLES)
 @Controller('settlement')
 export class SettlementController {
   constructor(private readonly settlementService: SettlementService) {}
