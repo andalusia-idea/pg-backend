@@ -16,6 +16,7 @@ import { DateTime } from 'luxon';
 import {
   NOBU_ASYMMETRIC_ALGO,
   NOBU_BODY_HASH_ALGO,
+  NOBU_RESPONSE_CODE_PATTERN,
   NOBU_SYMMETRIC_ALGO,
   NOBU_TIMEZONE,
 } from './nobu.constant';
@@ -34,6 +35,15 @@ export class NobuSignatureService {
     this.publicKey = createPublicKey(
       readFileSync(nobuConfig.PUBLIC_KEY_PEM_DIR),
     );
+  }
+
+  parseResponseCode(responseCode: string) {
+    const responseCodeMatch = responseCode.match(NOBU_RESPONSE_CODE_PATTERN);
+    if (!responseCodeMatch) {
+      throw Error(); /// TODO
+    }
+    const [, httpStatusCode, serviceCode, caseCode] = responseCodeMatch;
+    return { httpStatusCode, serviceCode, caseCode };
   }
 
   generateExternalId(): string {

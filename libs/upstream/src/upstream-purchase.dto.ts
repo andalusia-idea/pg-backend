@@ -27,7 +27,7 @@ export const UpstreamQrisResponseSchema = Type.Object({
 export type UpstreamQrisResponseDto = Static<typeof UpstreamQrisResponseSchema>;
 
 export const UpstreamQrisStatusRequestSchema = Type.Object({
-  systemReference: Type.Union([Type.String(), Type.Null()]),
+  systemReference: Type.String(),
   providerReference: Type.String(),
 });
 export type UpstreamQrisStatusRequestDto = Static<
@@ -43,7 +43,7 @@ export const UpstreamQrisStatusResponseSchema = Type.Object({
    * `systemReference`. Calling it the latter invited a lookup against the wrong
    * column.
    */
-  merchantReference: Type.String(),
+  systemReference: Type.String(),
   providerReference: Type.String(),
   status: Type.Enum(TransactionStatusEnum),
   nominal: MoneyType,
