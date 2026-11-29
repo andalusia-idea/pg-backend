@@ -6,6 +6,49 @@ Source of truth for "what to migrate" is the frontend's own API client layer at 
 
 ---
 
+## Update — 2026-11-30 backend: every route has a role list, and every read is scoped to the caller
+
+A backend change in `apps/dashboard`, the first three tasks of [new-task-backend.md](new-task-backend.md) (B1–B3). It settles D3 and D29. Each role list was checked against what the frontend calls for each role, at frontend `9d15eaf`: **the frontend needs no change.**
+
+**B1 — reads are limited to the caller.**
+- New `CallerScopeService` (`apps/dashboard/src/auth/scope/`, provided by the global `AuthModule`):
+  - SUPER_ADMIN and ADMIN see everything;
+  - a MERCHANT sees itself;
+  - an AGENT sees itself and every merchant it holds a live `AgentShareholder` row in.
+- Controllers call it, then pass the result to services that stay unaware of who is asking:
+  - **lists** (`transactions/purchase`, `/topup`, `/disbursement`, `/withdraw`) come back limited to the caller's set. A `merchantId` filter outside that set is a 403, not an empty list;
+  - **single records** (`merchant-detail/:userId`, `merchant/:merchantId/config`, `balance/merchant/:merchantId`, `agent-detail/:userId`, `agent/:agentId/merchants`, `balance/agent/:agentId`) are a 403 for anyone else's id;
+  - **`agent-detail/dropdown`** lists, for a MERCHANT, the agents holding a share in it, and for an AGENT, itself and its co-shareholders. The merchant detail and merchant config pages name shareholders from it.
+- **Withdrawals** key on the holder's `userId`, so an AGENT also sees its own.
+
+**B2 — every route has a role list.**
+- Nine purpose-named lists in `auth.constant.ts`: `DASHBOARD_ROLES`, `AGENT_ADMIN_ROLES`, `AGENT_READ_ROLES`, `MERCHANT_ADMIN_ROLES`, `MERCHANT_TERMS_ROLES`, `TRANSACTION_OPERATOR_ROLES`, `BALANCE_AGGREGATE_ROLES`, `BASE_FEE_READ_ROLES` and `MERCHANT_INTEGRATION_ROLES`. They sit alongside `MERCHANT_REGISTRAR_ROLES`. D9 maps them to routes.
+- Admin-only now:
+  - every approve, reject, resend-callback, refresh-status and notify-merchant action;
+  - the settlement screens;
+  - the three aggregate balances, including INTERNAL profit;
+  - fee and shareholder writes;
+  - agent and merchant edits;
+  - the full merchant list and dropdown.
+- `merchant-signature/*` is MERCHANT-only.
+- `auth/roles-coverage.spec.ts` loads every controller and fails on a route with no role list. Only `AuthController`, `AppController` and `HealthController` are exempt.
+
+**B3 — merchants are registered by admins only.**
+- `MERCHANT_REGISTRAR_ROLES` is `[SUPER_ADMIN, ADMIN]`. AGENT is removed, as decided, and an AGENT gets a 403.
+- `registerMerchant` no longer writes the registrar a 0% `AgentShareholder` row; no registrar can be an agent now. A new merchant starts with no shareholders, and an admin adds them. Merchants an agent registered earlier keep their row.
+
+**For the frontend:**
+- **Nothing required.** No screen calls a route that its role is now refused.
+- The 2026-11-29 block's "Create Merchant for ADMIN returns 403" is fixed: ADMIN can register now.
+- **One optional follow-up:** `GET fee/config` still admits MERCHANT, only because the merchant config page's provider tab loads it for every role (`useProviders()` in `config-merchant-provider/index.tsx`). Load it for admins only, and the backend can then drop MERCHANT from `BASE_FEE_READ_ROLES`, so merchants stop seeing every provider's base rates.
+
+**Verified:**
+- `tsc` clean on `apps/dashboard`; ESLint and Prettier clean on every changed file.
+- New specs: `caller-scope.service.spec.ts` (19 tests) and `roles-coverage.spec.ts` (2). Reverting one controller's gate makes the coverage spec fail and name its routes.
+- **The `apps/uat-local` harness was updated but not run.** Its suites need the running local stack. It used the `agentinternal` agent token for admin work: registering merchants, posting fees and shareholders, and reading merchant config. That now uses the super admin. `05.merchant-fee` now asserts no extra shareholder row, and `base-fee.spec.ts` now expects an AGENT to get a 403 from `fee/config`. All edited suites compile; without the stack they only fail with `ECONNREFUSED`.
+
+---
+
 ## Update — 2026-11-29 post-pull comparison (frontend side)
 
 This pass compares backend `79ed2bf` with frontend `cdb3dcb`.
@@ -48,6 +91,8 @@ This pass compares backend `79ed2bf` with frontend `cdb3dcb`.
 **Frontend, two items ahead of the backend — decided: ship as-is, not hidden again.** Both stay visible; the two backend pieces below are what's needed to make them work for real, and until then each answers its own error as a normal toast, not a silent break:
 - Create Merchant for ADMIN (403 until `MERCHANT_REGISTRAR_ROLES` changes — row 5, D29 part 3);
 - the self-service forms (404 until rows 65–66 exist — §2.9, D36).
+
+> *2026-11-30: the first is fixed. `MERCHANT_REGISTRAR_ROLES` is `[SUPER_ADMIN, ADMIN]`, with AGENT dropped as this block suggested. See the 2026-11-30 block. The second still waits on rows 65–66.*
 
 **For you, small, noticed in passing (outside `apps/dashboard`):**
 - **`PROVIDER_CALLBACK_USER_ID` maps both `SBI` and `NOBU` to `SYSTEM_05`.** Its own comment says the map is total so that each new upstream gets a principal of its own. `RESERVED_01` (id 6) is free, and audit columns would otherwise not tell SBI callbacks from NOBU ones.
@@ -577,6 +622,8 @@ The current actionable frontend list is in `PG-Dashboard/new-task.md` (2026-10-2
 
 ## 2. Endpoint inventory
 
+> **Roles, 2026-11-30.** The **Role** column in the tables below records each route's *intended* roles as first written, much of it from legacy. What is enforced now is in D9: every route carries a named role list from `apps/dashboard/src/auth/auth.constant.ts`, and reads are scoped to the caller by `CallerScopeService`. Where the two disagree, D9 is current.
+
 The frontend calls 41 endpoints across 4 legacy services. Three (reconciliation) are out of scope per D5, leaving **38 in scope**, collapsing into one dashboard app. Legacy base URLs per the frontend's `.env`:
 
 - `kyAuth` → `/auth/api/v1`
@@ -626,7 +673,7 @@ Two more columns since the last pass: **Issue & Responsible** (populated only wh
 | 2 | GET | `permissions` | `permissions` | `getPermissionByAuthInfo`, `fetchPermissionAll` | Any authenticated (see D8) | ✅ Matches | — | — |
 | 3 | GET | `permissions/:id` | `permissions` | `fetchPermissionById` | Any authenticated | ✅ Matches | — | — |
 | 4 | GET | `user/profile` | `users` | `getUserProfile` | Any authenticated (own profile) | ✅ Matches. Since `4d1a0f8` (2026-11-13) the `agent` and `merchant` blocks also carry `bankCode` | None for the GET itself. **Updated 2026-11-24:** the edit-profile and change-password UI that used to hide behind "no such route exists" is live again, against the frontend's own mock - see rows 65-66 (new) | — |
-| 5 | POST | `user/admin/register-merchant` | `users` | `createMerchant` | Backend `@Roles`: `AGENT` only (`MERCHANT_REGISTRAR_ROLES`) - **needs `ADMIN` added, see D29 part 3.** SUPER_ADMIN already passes as `RolesGuard`'s wildcard. Frontend route `/acc-management/create-merchant` now grants `SUPER_ADMIN`, `ADMIN` only (was `AGENT`) | ⚠️ **Updated 2026-11-24** — frontend sends a real password (D29 part 1, closed) and moved the route to `SUPER_ADMIN`/`ADMIN`, ahead of the backend `@Roles()` change it now needs | **Backend.** Add `ROLE.ADMIN` to `MERCHANT_REGISTRAR_ROLES` (D29 part 3). Until then an ADMIN account gets a 403 from the real backend, even though the frontend shows them the page - the mock doesn't enforce roles, so this gap only shows up against the real backend. New merchants still receive the default `FOLLOW_UPSTREAM` policy (D24). **2026-11-29:** if agents no longer register merchants, make the list `[ROLE.ADMIN]` rather than adding to `[ROLE.AGENT]`; otherwise an agent can still register through the API. The frontend may hide the page from ADMIN until this lands | — (body unchanged; `password` is now a real value, not a hardcoded string) |
+| 5 | POST | `user/admin/register-merchant` | `users` | `createMerchant` | Backend `@Roles`: `MERCHANT_REGISTRAR_ROLES` = `SUPER_ADMIN`, `ADMIN` (2026-11-30; AGENT removed). Frontend route `/acc-management/create-merchant` grants the same two | ✅ **Fixed 2026-11-30** — frontend sends a real password (D29 part 1) and gates the route to `SUPER_ADMIN`/`ADMIN`; the backend now admits exactly those two | None. An AGENT gets a 403. No `AgentShareholder` row is written at registration any more; an admin adds shareholders on the merchant's shareholder tab. New merchants still receive the default `FOLLOW_UPSTREAM` policy (D24) | — (body unchanged; `password` is now a real value, not a hardcoded string) |
 | 6 | POST | `user/admin/register-agent` | `users` | `createAgent` | Backend `@Roles`: `SUPER_ADMIN`, `ADMIN` (`AGENT_ADMIN_ROLES`). Frontend route `/acc-management/create-agent` grants `SUPER_ADMIN` and, since `ea57c4e` (2026-11-19), `ADMIN` | ⚠️ **Updated 2026-11-10** — `@Roles(SUPER_ADMIN, ADMIN)` is **enforced** (2026-11-09); `bankCode` fixed the same day (`c4a0629`). **D29 part 1 closed 2026-11-24:** the hardcoded password is gone too | **None.** `createAgent()` now sends a real password - typed by the admin or generated client-side (D29, closed). `bankCode` was fixed 2026-11-10. The `ADMIN`-role gap was closed 2026-11-19 (`ea57c4e`) | — (body is `CreateAgentDto`, already correct — no backend change needed) |
 | 7 | GET | `agent-detail` | `agent-detail` | `getAgentList` | `SUPER_ADMIN` | ✅ Matches | — | — |
 | 8 | GET | `agent-detail/dropdown` | `agent-detail` | `getDropdownAgent` | `SUPER_ADMIN` | ✅ Matches | — | — |
@@ -980,10 +1027,10 @@ Unchanged from legacy — the frontend's `ResponseDto<T>` in `global.type.ts` al
 
 ## 5. Decisions
 
-Thirty-six entries (D1–D36), each a real defect or ambiguity found while reading the legacy code — or, from D24 on, a change the backend has made that reaches your side, or, from D36, a new contract the frontend is asking you to build. Most are settled; the nine in the table below are still open. D28, D30, D31, D33 and D35 are frontend defects found during the frontend-side comparisons, and none needs a backend change. D34 had a backend half and a frontend half. Their status:
+Thirty-six entries (D1–D36), each a real defect or ambiguity found while reading the legacy code — or, from D24 on, a change the backend has made that reaches your side, or, from D36, a new contract the frontend is asking you to build. Most are settled; the seven in the table below are still open. D3 (authorization) and D29 (registration) were settled on 2026-11-30, by the change described in that day's update block. D28, D30, D31, D33 and D35 are frontend defects found during the frontend-side comparisons, and none needs a backend change. D34 had a backend half and a frontend half. Their status:
 
 - **D28** was fixed on the frontend on 2026-11-10.
-- **D29** is fixed on the frontend in full (`bankCode`, the password, and the ADMIN/SUPER_ADMIN registrar change) as of 2026-11-24. One backend change is still open: add `ADMIN` to `MERCHANT_REGISTRAR_ROLES`. *2026-11-29: and drop `AGENT` from it, if agents really no longer register merchants (2026-11-29 block).*
+- **D29** is settled. The frontend half (`bankCode`, the password, and the ADMIN/SUPER_ADMIN registrar change) landed by 2026-11-24. The backend half landed 2026-11-30: `MERCHANT_REGISTRAR_ROLES` is `[SUPER_ADMIN, ADMIN]`, with AGENT removed, and `registerMerchant` no longer writes a registrar shareholder row.
 - **D30** was fixed in `b77c1af`.
 - **D31**, found 2026-11-11 in the handlers that D30's fix rewrote, was fixed the same day (`bd0c56f`). Its side question, whether shareholders can be cleared to none, is still open for the backend; see the end of D31.
 - **D33**, found 2026-11-16, was fixed the same day. Its two side questions (merchant read access, removing a mistaken policy row) are still open for the backend/product; see the end of D33.
@@ -1003,14 +1050,12 @@ Thirty-six entries (D1–D36), each a real defect or ambiguity found while readi
 | **D34** | Settlement doesn't honour a method's own policy while the merchant's `'*'` policy is `INSTANT`/`FIXED_DELAY`/`SCHEDULED` (build-order 10b), and it settles purchase methods only | **You:** fix the wildcard claim, either by skipping methods with their own policy or by fanning every mode out per method, and decide whether the policy POST should refuse non-purchase methods. **Frontend:** done (`d35773d`) — the tab warns, offers purchase methods only, and the `INSTANT` hint is fixed; remove the warning once your fix lands | A `'*'` `INSTANT` merchant with a `QRIS` delay is paid for QRIS within ten minutes: the early payout the design exists to prevent. Latent, because no merchant with that shape has purchases yet |
 | **D35** | The Super Admin screens can bring a partner live in production since `1b0b039`/`4b60f52`, and the retire-order and future-dated-overlap follow-ups are fixed (`72b523f`, `f91ce2c`). Two small items remain (2026-11-29): the provider list lacks `SBI`/`NOBU`, and the overlap banner counts overlaps that have already ended | **Frontend.** Add both names to `ACTIVATABLE_PROVIDER_NAMES`, marked as not yet integrated; drop overlaps whose end has passed. **You, optional:** a provider-list endpoint; refuse retire while in-force windows remain (2026-11-23 block) | Neither new provider can be activated from the screen. After a clash is fixed by closing one window, the banner keeps saying the method can't settle |
 | **D22** | Snapshot balance reads, the agent holder-filter fix, frontend three-bucket support, and the admin profit view are all done; only the manual-adjustment write feature remains | **You** — build the `BalanceAdjustment` endpoint (mandatory reason, visible audit history, `BigInt` id serialized as a string) when ready | Admins can see profit and all three buckets everywhere now; manual balance correction still has no write path at all. `2427cc7` (2026-11-18) shows the cost: before it, a payout that failed at create stranded its money in RESERVED, with nothing able to move it back. `f9a5a88` (2026-11-20) adds the mirror case: a payout the provider can't confirm now rightly keeps its reservation, but if no terminal callback ever arrives, nothing can release it either |
-| **D29** | Fixed on the frontend as of 2026-11-24: real passwords (admin-entered or generated), `bankCode` sent correctly, and merchant registration moved to `SUPER_ADMIN`/`ADMIN`. One backend gap remains: plain ADMIN gets a 403 from the real `register-merchant`, because `MERCHANT_REGISTRAR_ROLES` is still `[AGENT]` only | **You** — add `ROLE.ADMIN` to `MERCHANT_REGISTRAR_ROLES` (`auth.constant.ts`). SUPER_ADMIN already works (wildcard). *2026-11-29:* decide whether `AGENT` stays in the list; the frontend's decision reads as no. **Frontend:** hide the page from ADMIN until this lands, or ship together | An ADMIN account can open the frontend's Create Merchant page but every submit 403s against the real backend, until this one-line change lands. While `AGENT` stays listed, an agent can still register merchants through the API |
 | **D36** | Self-service change-password and edit-profile don't exist on the backend. The frontend already calls both, against its own mock | **You** — build `POST user/change-password` and `PATCH user/profile`; shapes are in §2.9 and D36, with the 2026-11-29 corrections (422 not 401, an email check that excludes the caller, min 16 for SUPER_ADMIN). **Frontend:** gate the forms until these exist | My Profile's edit-profile and change-password UI work in dev only, against the mock. Against the real backend, every save answers 404 |
-| **D3** | Authorization is **partly** enforced (2026-11-09): `RolesGuard` is registered, so `@Roles()` now gates `register-merchant` (AGENT), `register-agent` (SUPER_ADMIN/ADMIN) and `/super-admin/*` (SUPER_ADMIN), with SUPER_ADMIN passing every `@Roles()`. Since 2026-11-13 (`64bcbdb`) also `merchant/:merchantId/settlement-policy` (SUPER_ADMIN/ADMIN, D32). `@CheckPolicies()` is still a placeholder everywhere else, including the rest of `ConfigMerchantController` | **You** (discussing internally) | Every endpoint without `@Roles()` — including all of balance, transactions, merchant/agent detail and config — is still open to any authenticated user. Must be settled before production |
 | **D10** | ~~`prisma migrate` unusable repo-wide~~ — **fixed**; one item remains | **You** | Decide how to baseline: the dev DB has tables (from `db push`) but no migration history |
 | **D8** | `GET permissions` serves two opposite needs from one URL | **You** + frontend dev | Every signed-in user gets the full admin menu client-side. UI-only, not a data breach |
 | **D21** | Withdrawal read fields now align; create/approve/reject dashboard behavior and approval-mode semantics remain unfinished | **Backend/product** — settle request contract and implement routes; frontend — wait for that contract | The listing can display backend fields, but dashboard writes remain absent or stubs |
 
-> **D17, D18, D19, D23, D24, and D15 are settled.** D22's read side (both backend and frontend) and admin profit view are done; only its manual-adjustment write feature remains open. D21 remains open for withdrawal write behavior and approval semantics. D32 and its frontend half D33 are both settled. D34's frontend half is done; its backend half is open. D25 is settled (2026-11-20). D35's go-live gaps and both 2026-11-23 follow-ups are fixed; two small frontend items keep it open (2026-11-29). D29 is fixed on the frontend in full; one backend role-list change keeps it open. D36 (new, 2026-11-24) needs two new backend routes, with three contract corrections (2026-11-29).
+> **D17, D18, D19, D23, D24, and D15 are settled.** D22's read side (both backend and frontend) and admin profit view are done; only its manual-adjustment write feature remains open. D21 remains open for withdrawal write behavior and approval semantics. D32 and its frontend half D33 are both settled. D34's frontend half is done; its backend half is open. D25 is settled (2026-11-20). D35's go-live gaps and both 2026-11-23 follow-ups are fixed; two small frontend items keep it open (2026-11-29). D3 and D29 are settled (2026-11-30). D36 (new, 2026-11-24) needs two new backend routes, with three contract corrections (2026-11-29).
 
 ### Settled — no action needed
 
@@ -1043,6 +1088,8 @@ Thirty-six entries (D1–D36), each a real defect or ambiguity found while readi
 | D32 | `MerchantSettlementPolicy` had no controller — the only writer was `registerMerchant`, so a merchant's settlement terms were fixed at registration and `INSTANT` / `FIXED_DELAY` / `SCHEDULED` were unreachable in production | **New surface, and your policy page can leave its mock.** `POST` / `GET /merchant/:merchantId/settlement-policy`, in the config-merchant module rather than super-admin. A new `effectiveFrom` supersedes the terms before it; the same one corrects that row. See the write-up |
 | D33 | The frontend's settlement-policy tab predated D32's contract: one object instead of an array, no `businessDaysOnly` or `effectiveFrom`, no correct-in-place, and the tab was shown to `MERCHANT` | **Fixed on the frontend 2026-11-16** (`1a2bf47`). The POST now sends an array with both required fields, a "Correct" action resends the GET's exact `effectiveFrom` to edit a row in place, the listing splits Current/Upcoming/History and reads `releases`/`deletedAt`, the whole tab is hidden for any role but `adminSuper`, and the mock enforces the same contract. See the write-up |
 | D25 | `POST /super-admin/base-fee` silently dropped `isActive` and accepted unusable triples; `BaseFee` gets no migration | **Fixed on the backend 2026-11-06/09; caller side settled 2026-11-20** (`e8fc4da`). The Super Admin > Base Fees screen sends `isActive` as a JSON boolean and shows the new 422s. Since `4b60f52` it can also add a base fee (D35 #2). See the write-up |
+| D3 | Authorization was authentication only: most routes carried no enforced role, and no read was limited to the caller's own data | **Fixed 2026-11-30.** Every dashboard route carries a `@Roles()` list from `auth.constant.ts` (D9), guarded by `auth/roles-coverage.spec.ts`. `CallerScopeService` limits every read: a MERCHANT to itself, an AGENT to itself and its merchants, with a 403 for anyone else's id. `@CheckPolicies()` stays decoration. See the write-up and the 2026-11-30 block |
+| D29 | Dashboard registration hardcoded a shared password, `createAgent` sent the bank name as `bankCode`, and only AGENT could register a merchant | **Fixed on both sides.** The frontend parts landed by 2026-11-24. On 2026-11-30 `MERCHANT_REGISTRAR_ROLES` became `[SUPER_ADMIN, ADMIN]`: an agent now gets a 403, and `registerMerchant` no longer writes a 0% registrar shareholder. See the write-up |
 
 ---
 
@@ -1068,23 +1115,32 @@ Legacy left the agent dropdown unauthenticated, leaking the full agent list (use
 
 **Decision**: no `@PublicApi()` on this endpoint. `POST /login` is the only public route in the app.
 
-### D3 — Authorization depth → **JWT enforced; `@Roles()` and `@CheckPolicies()` are placeholders**
+### D3 — Authorization depth → **fixed 2026-11-30: every route has a role list, and every read is scoped to the caller**
+
+> **Status, 2026-11-30.** Both halves of authorization are enforced.
+>
+> - **Who may call a route.** `RolesGuard` has been registered since 2026-11-09 (`app.module.ts`). Every dashboard route now carries a `@Roles()` list, either on the handler or on its controller. The lists are named for what they permit, in `apps/dashboard/src/auth/auth.constant.ts`; D9 maps them to routes. `auth/roles-coverage.spec.ts` fails if a route is added without one. The only exceptions are `AuthController`, `AppController` and `HealthController`.
+> - **Which rows the caller gets.** The new `CallerScopeService` (`apps/dashboard/src/auth/scope/`) limits each read to the caller:
+>   - a MERCHANT sees itself;
+>   - an AGENT sees itself and the merchants it holds a live `AgentShareholder` row in;
+>   - SUPER_ADMIN and ADMIN see everything.
+>
+>   Controllers call it before their services. A request for someone else's id is a 403, and a list with no filter returns only what the caller may see. Covered by `auth/scope/caller-scope.service.spec.ts`.
+> - **Still decoration:** `@CheckPolicies()`. No `PoliciesGuard` exists, and nothing needs one; the role lists and the scope service carry the rules.
+>
+> The rest of this entry is the original decision, kept for the history.
 
 Legacy wired CASL `@CheckPolicies` then commented it out on nearly every controller, so any authenticated user could read or update any agent or merchant.
 
-**Decision**: only **authentication** is enforced right now. Both authorization decorators are attached to every route but read by nothing, pending an internal decision on the role model.
+**Decision** (2026-08, superseded above): only **authentication** was enforced at first. Both authorization decorators were attached to every route but read by nothing, pending an internal decision on the role model.
 
-| Decorator | Status | Guard |
+| Decorator | Status (original) | Status (2026-11-30) |
 |---|---|---|
-| `JwtAuthGuard` | **Enforced** | Registered globally |
-| `@Roles(...)` | Metadata only | `RolesGuard` exists and works, deliberately **not registered** |
-| `@CheckPolicies()` | Metadata only | No `PoliciesGuard` exists yet |
-
-Enabling role enforcement is one line in `app.module.ts` (the commented `{ provide: APP_GUARD, useClass: RolesGuard }`). Keeping the decorators on the routes means intended access is recorded next to each handler and greppable, so switching enforcement on is a flag flip rather than an audit of every controller.
+| `JwtAuthGuard` | **Enforced**, registered globally | Unchanged |
+| `@Roles(...)` | Metadata only; `RolesGuard` not registered | **Enforced on every route**; registered since 2026-11-09 |
+| `@CheckPolicies()` | Metadata only; no `PoliciesGuard` | Unchanged, still decoration |
 
 This is the inverse of legacy's failure mode, which had real policies written out and then commented out — reading as "authorized" at a glance while enforcing nothing.
-
-⚠️ **Until enforcement is enabled, any authenticated user can call any endpoint**, including merchant/agent registration and updates. Fine for internal development; must be settled before production.
 
 ### D4 — Decimal precision → **Money `Decimal(15,2)`, Percentage `Decimal(8,4)`, everywhere**
 
@@ -1125,20 +1181,42 @@ Legacy's `findAll()` returns every permission row regardless of caller. So the a
 
 Consequence for now: `GET permissions` is **deliberately not role-gated**. Gating it to admins would leave agent/merchant sessions with no navigation at all.
 
-### D9 — Intended roles per endpoint → **recorded (not enforced, see D3)**
+### D9 — Roles per endpoint → **enforced on every route, 2026-11-30 (see D3)**
 
-| Endpoint | Intended roles |
-|---|---|
-| `GET user/profile` | *(any authenticated)* — returns only the caller's own profile |
-| `POST user/admin/register-merchant` | `AGENT` today; **needs `ADMIN` added** (D29 part 3, 2026-11-24). SUPER_ADMIN already passes as a wildcard (`MERCHANT_REGISTRAR_ROLES`) |
-| `POST user/admin/register-agent` | `ADMIN_SUPER`, `ADMIN_AGENT` (`AGENT_ADMIN_ROLES`) |
-| `GET permissions`, `GET permissions/:id` | *(any authenticated)* — see D8 |
-| `agent-detail/*`, `merchant-detail/*` | *(any authenticated)* — pending the role decision |
-| `POST user/change-password`, `PATCH user/profile` | *(any authenticated)* — own account only (rows 65-66, new) |
+Every list below is a constant in `apps/dashboard/src/auth/auth.constant.ts`, named for what it permits, so widening one never widens another. `RolesGuard` also lets SUPER_ADMIN through every `@Roles()`. "Scoped" means `CallerScopeService` narrows the rows to the caller: a MERCHANT sees itself, and an AGENT sees itself and the merchants it holds a live share in.
 
-**Merchants used to be onboarded only by their agent, not by an admin** — the internal team was issued an "AgentInternal" agent account and signed in as an agent to register merchants, which kept every merchant attached to an agent, the thing the `AgentShareholder` row created during registration depends on. **Decided 2026-11-24 (D29 part 3): ADMIN and SUPER_ADMIN now register merchants too**, from the dashboard directly, no borrowed agent account needed. A merchant registered that way simply gets no `AgentShareholder` row — see below.
+| Endpoint | Role list | Who | Scoped |
+|---|---|---|---|
+| `POST login` | `@PublicApi()` | anyone | — |
+| `POST auth-info` | none (exempt) | any signed-in caller; echoes its own token | — |
+| `GET user/profile` | `DASHBOARD_ROLES` | SUPER_ADMIN, ADMIN, AGENT, MERCHANT | own profile only |
+| `POST user/admin/register-merchant` | `MERCHANT_REGISTRAR_ROLES` | SUPER_ADMIN, ADMIN (**no AGENT**, D29 part 3) | — |
+| `POST user/admin/register-agent` | `AGENT_ADMIN_ROLES` | SUPER_ADMIN, ADMIN | — |
+| `GET permissions`, `GET permissions/:id` | `DASHBOARD_ROLES` (class) | all four; see D8 | — |
+| `GET agent-detail`, `PATCH agent-detail/update/:userId` | `AGENT_ADMIN_ROLES` | SUPER_ADMIN, ADMIN | — |
+| `GET agent-detail/dropdown` | `DASHBOARD_ROLES` | all four | MERCHANT: its shareholders; AGENT: itself and its co-shareholders |
+| `GET agent-detail/:userId`, `GET agent/:agentId/merchants`, `GET balance/agent/:agentId` | `AGENT_READ_ROLES` | SUPER_ADMIN, ADMIN, AGENT | AGENT: itself only |
+| `GET merchant-detail`, `GET merchant-detail/dropdown`, `PATCH merchant-detail/update/:userId` | `MERCHANT_ADMIN_ROLES` | SUPER_ADMIN, ADMIN | — |
+| `GET merchant-detail/:userId`, `GET merchant/:merchantId/config`, `GET balance/merchant/:merchantId` | `DASHBOARD_ROLES` | all four | yes |
+| `GET merchant/:merchantId/interval` (leftover) | `MERCHANT_ADMIN_ROLES` | SUPER_ADMIN, ADMIN | — |
+| `POST merchant/:merchantId/provider`, `/agent-shareholder`, `/settlement-policy`; `GET …/settlement-policy` | `MERCHANT_TERMS_ROLES` | SUPER_ADMIN, ADMIN | — |
+| `merchant-signature/*` | `MERCHANT_INTEGRATION_ROLES` (class) | MERCHANT | acts on the caller's own merchant |
+| `GET fee/config` | `BASE_FEE_READ_ROLES` | SUPER_ADMIN, ADMIN, MERCHANT | — (see note) |
+| `GET common/div` | `DASHBOARD_ROLES` | all four | — |
+| `GET balance/aggregate/internal`, `/merchant`, `/agent` | `BALANCE_AGGREGATE_ROLES` | SUPER_ADMIN, ADMIN | — |
+| `GET transactions/purchase`, `/topup`, `/disbursement`, `/withdraw` | `DASHBOARD_ROLES` | all four | yes; withdrawals key on the holder's `userId`, so an AGENT also sees its own |
+| `POST transactions/*/resend-callback`, `/refresh-status`, `/notify-merchant`, `transactions/withdraw/approve`, `/reject` | `TRANSACTION_OPERATOR_ROLES` | SUPER_ADMIN, ADMIN | — |
+| `settlement/*` | `TRANSACTION_OPERATOR_ROLES` (class) | SUPER_ADMIN, ADMIN | — |
+| `super-admin/*` | `ROLE.SUPER_ADMIN` (class) | SUPER_ADMIN | — |
+| `POST user/change-password`, `PATCH user/profile` (rows 65-66, not built) | `DASHBOARD_ROLES`, when built | all four | own account only |
 
-Consequence in `registerMerchant`: the `registrarIsAgent` check holds for an AGENT caller, so the shareholder row is created every time, and fails to find a row for an ADMIN/SUPER_ADMIN caller, so none is created — correct, not a bug (same shape D31's side question already describes for a SUPER_ADMIN-registered merchant). The check stays because without it, a non-agent caller would hit a foreign key violation on `agentId` rather than simply not getting a shareholder row. Now that `@Roles()` is enforced, it is additionally what makes an ADMIN-registrar safe to allow at all: the check runs regardless of what the role guard decided, so widening `MERCHANT_REGISTRAR_ROLES` to include `ADMIN` cannot bypass it.
+**`GET fee/config` still admits MERCHANT.** The frontend's merchant config page loads it for every role as a fallback list (`config-merchant-provider/index.tsx`), so refusing it would put a 403 on that page. It does let a merchant read every provider's base rates. Drop MERCHANT from `BASE_FEE_READ_ROLES` once the frontend loads it for admins only.
+
+**Each list was checked against what the frontend calls for each role** (frontend `9d15eaf`). No screen the frontend shows a role calls a route that role is now refused. Two lists are wider than "admin only" for that reason:
+- `agent-detail/dropdown`: the merchant detail and merchant config pages name a merchant's shareholders from it, for every role that can open them.
+- `fee/config`: see the note above.
+
+**Merchants used to be onboarded by their agent.** The internal team was issued an "AgentInternal" agent account and signed in as an agent to register merchants. `registerMerchant` then gave the registrar a 0% `AgentShareholder` row. **Decided 2026-11-24 and enforced 2026-11-30 (D29 part 3): only SUPER_ADMIN and ADMIN register merchants.** With no agent as registrar, `registerMerchant` no longer creates any shareholder row; an admin adds shareholders on the merchant's shareholder tab. Merchants an agent registered before keep their 0% rows.
 
 ### D10 — `prisma migrate` was unusable repo-wide → **fixed**
 
@@ -2352,7 +2430,7 @@ So every save on the merchant fee-config tab and the agent-shareholder tab shoul
 
 ---
 
-### D29 — dashboard registration hardcodes a shared password, `createAgent` sends the bank name as `bankCode`, and merchant registration was AGENT-only → **all three fixed; one backend change outstanding (part 3)**
+### D29 — dashboard registration hardcodes a shared password, `createAgent` sends the bank name as `bankCode`, and merchant registration was AGENT-only → **all three fixed, backend included (2026-11-30)**
 
 > **Status, 2026-11-24.**
 >
@@ -2360,6 +2438,7 @@ So every save on the merchant fee-config tab and the agent-shareholder tab shoul
 > - **Part 1** fixed 2026-11-24. `createAgent()`/`createMerchant()` send a real `password` — typed by the admin or filled by a client-side generate button, never a literal. A one-time modal after creation shows the admin the new account's email and password to copy.
 > - **Part 3 (new, 2026-11-24).** Merchant registration is no longer AGENT-only: the frontend route now grants `SUPER_ADMIN`/`ADMIN` instead of `AGENT`. SUPER_ADMIN needs nothing from you (wildcard). **ADMIN needs `ROLE.ADMIN` added to `MERCHANT_REGISTRAR_ROLES`** — see rows 5 and D9.
 > - *2026-11-29, checked against the code:* parts 1 and 2 work against the real backend. For part 3, `registerMerchant` already skips the shareholder row for a caller with no `config.Agent` row, so ADMIN needs nothing beyond the role list. Since the decision is that agents no longer register merchants, the list should become `[ROLE.ADMIN]` rather than `[ROLE.AGENT, ROLE.ADMIN]`; otherwise an agent can still register one through the API.
+> - **Backend, 2026-11-30.** `MERCHANT_REGISTRAR_ROLES` is now `[SUPER_ADMIN, ADMIN]`, so an AGENT gets a 403. The `registrarIsAgent` branch in `registerMerchant` is gone, since no registrar can be an agent any more: a new merchant starts with no shareholder rows. The UAT harness (`apps/uat-local`) now registers merchants as the super admin.
 
 Found 2026-11-09, while checking which registration endpoints `RolesGuard` now gates. Pre-existing, not caused by that pull.
 
@@ -3174,12 +3253,13 @@ runs leave identical row counts.
 
 ### Things worth knowing
 
-**Agent Internal is engine data, and its id is now pinned.** Merchants are
-onboarded by an agent, and the internal team signs in as `agentinternal@pg.id`
-to do it. Without its `config.Agent` row, `registerMerchant`'s
-`registrarIsAgent` lookup misses and no `AgentShareholder` row is written — a
-silent failure, because the merchant is still registered successfully, with the
-agent dropped from every fee split.
+**Agent Internal is engine data, and its id is now pinned.** Merchants used to
+be onboarded by an agent, with the internal team signing in as
+`agentinternal@pg.id` to do it, and `registerMerchant` gave the registering
+agent a 0% `AgentShareholder` row. Since 2026-11-30 (D29 part 3) only
+SUPER_ADMIN and ADMIN register merchants, and `registerMerchant` writes no
+shareholder row at all. `agentinternal` is still the internal team's agent: an
+admin names it as a merchant's shareholder like any other.
 
 Until 2026-11-05 it landed on id 22 by coincidence: the sequence starts at 20
 and the auth seed happened to upsert `superadmin` first. Reordering those two

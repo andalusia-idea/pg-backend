@@ -2,6 +2,8 @@
 
 **As of:** 2026-11-29 · **Backend:** `pg-backend` `79ed2bf` (with `dashboard-migration.md` still uncommitted) · **Frontend:** `PG-Dashboard` `cdb3dcb`
 
+**Progress:** B1, B2 and B3 done on 2026-11-30, checked against frontend `9d15eaf`. 27 tasks remain. Each finished task has a ✅ block under its heading with what was built and where it differs from the plan.
+
 Everything `apps/dashboard` (and, where it reaches the dashboard, `apps/settlement`/`apps/transaction`) still has to do for the frontend to work end to end against the real backend.
 
 **How this list was built:**
@@ -28,55 +30,71 @@ The full call-by-call matrix is in [Appendix A](#appendix-a--every-frontend-call
 | ❌ No route at all | 10 | 404 today (4 of them are reconciliation, out of dashboard scope per D5) |
 | Backend route nothing calls | 1 | `GET merchant/:merchantId/interval` (leftover) |
 
-The biggest gaps, in order:
+**Done 2026-11-30, the three P0s:**
+- **B1:** every read is limited to the caller. A MERCHANT sees itself, an AGENT itself and its merchants; anyone else's id is a 403.
+- **B2:** every route has a role list, and a spec fails if a new route doesn't.
+- **B3:** only SUPER_ADMIN and ADMIN register merchants.
 
-1. **No endpoint limits data to the caller (B1, P0).** A MERCHANT or AGENT token can read any merchant's transactions, balances and details by changing an id. Only `user/profile` and `merchant-signature/*` read the caller from the token.
-2. **Role gates are missing on most routes (B2, P0).** `RolesGuard` is registered, but only the `super-admin/*`, registration and settlement-policy routes carry `@Roles()`. Everything else is open to any logged-in user, including approve/reject and fee config.
-3. **Money flows the frontend already shows don't exist (B4–B7, P1).** Top-up create/approve/reject and withdrawal create are missing. Withdrawal approve/reject are stubs.
-4. **Six admin actions on transactions are stubs (B9, P1).** Resend callback, refresh status and notify merchant, for purchases and disbursements.
-5. **No file upload (B13, P1).** Merchant KTP and NIB/SIUP documents are stored as the file's *name* only.
-6. **Two self-service routes the frontend already calls (B11, P1):** change password and edit profile (D36).
+The biggest gaps left, in order:
+
+1. **Money flows the frontend already shows don't exist (B4–B7, P1).** Top-up create/approve/reject and withdrawal create are missing. Withdrawal approve/reject are stubs.
+2. **Six admin actions on transactions are stubs (B9, P1).** Resend callback, refresh status and notify merchant, for purchases and disbursements.
+3. **No file upload (B13, P1).** Merchant KTP and NIB/SIUP documents are stored as the file's *name* only.
+4. **Two self-service routes the frontend already calls (B11, P1):** change password and edit profile (D36).
 
 ### All tasks at a glance
 
-| # | Task | Priority | Area |
-|---|---|---|---|
-| B1 | Scope every read and write to the caller | P0 | Authorization |
-| B2 | Put `@Roles()` on every dashboard route | P0 | Authorization |
-| B3 | Fix `MERCHANT_REGISTRAR_ROLES` (ADMIN in, AGENT decision) | P0 | Authorization |
-| B4 | `POST transactions/topup` (create) | P1 | Missing route |
-| B5 | `POST transactions/topup/approve` and `/reject` | P1 | Missing route |
-| B6 | `POST transactions/withdraw` (create), and settle D21's contract | P1 | Missing route |
-| B7 | `POST transactions/withdraw/approve` and `/reject` (stubs) | P1 | Stub |
-| B8 | `POST settlement/settle` (stub): decide, then remove or wire to the engine | P1 | Stub |
-| B9 | Purchase/disbursement resend-callback, refresh-status, notify-merchant (stubs) | P1 | Stub |
-| B10 | Resolve payouts that stay PENDING (status inquiry or manual resolve) | P1 | Missing feature |
-| B11 | `POST user/change-password` and `PATCH user/profile` (D36) | P1 | Missing route |
-| B12 | Manual balance adjustment (D22, Step 12) | P1 | Missing feature |
-| B13 | File upload and storage for merchant documents and top-up receipts | P1 | Missing feature |
-| B14 | Settlement: honour a method's own policy under a non-`FOLLOW_UPSTREAM` `'*'` (D34) | P1 | Settlement correctness |
-| B15 | Settlement: resolve a provider per run before a second QRIS provider goes live | P1 | Settlement correctness |
-| B16 | Finish SBI and NOBU before they can be activated | P1 | New providers |
-| B17 | Split `GET permissions` into management and "mine" (D8) | P2 | Contract |
-| B18 | Settlement run/batch history read endpoints | P2 | Missing feature |
-| B19 | Excel export (Step 13) and statement comparison (Step 14) | P2 | Missing feature |
-| B20 | Reconciliation app (D5): the four calls the frontend makes | P2 | Out of dashboard scope |
-| B21 | Merchant-scoped read of its own settlement terms (D33 question 1) | P2 | Decision + route |
-| B22 | Retire or remove a mistaken settlement-policy row (D33 question 2) | P2 | Decision + route |
-| B23 | Allow clearing a merchant's shareholders to none? (D31 question) | P2 | Decision |
-| B24 | Endpoint that lists `ProviderNameEnum` | P2 | Contract |
-| B25 | Refuse retiring a provider that still has in-force windows | P2 | Guard |
-| B26 | Restrict the `'*'` `FOLLOW_UPSTREAM` fan-out to purchase methods | P2 | Settlement noise |
-| B27 | Should the policy POST refuse non-purchase methods? | P2 | Decision |
-| B28 | Notifications: build an endpoint, or agree the bell goes | P2 | Decision |
-| B29 | Business-day calendar (`businessDaysOnly`) | P2 | Missing feature |
-| B30 | Small fixes and doc hygiene | P2 | Hygiene |
+| # | Task | Priority | Area | Status |
+|---|---|---|---|---|
+| B1 | Scope every read and write to the caller | P0 | Authorization | ✅ Done 2026-11-30 |
+| B2 | Put `@Roles()` on every dashboard route | P0 | Authorization | ✅ Done 2026-11-30 |
+| B3 | Fix `MERCHANT_REGISTRAR_ROLES` (ADMIN in, AGENT decision) | P0 | Authorization | ✅ Done 2026-11-30 |
+| B4 | `POST transactions/topup` (create) | P1 | Missing route | Open |
+| B5 | `POST transactions/topup/approve` and `/reject` | P1 | Missing route | Open |
+| B6 | `POST transactions/withdraw` (create), and settle D21's contract | P1 | Missing route | Open |
+| B7 | `POST transactions/withdraw/approve` and `/reject` (stubs) | P1 | Stub | Open |
+| B8 | `POST settlement/settle` (stub): decide, then remove or wire to the engine | P1 | Stub | Open |
+| B9 | Purchase/disbursement resend-callback, refresh-status, notify-merchant (stubs) | P1 | Stub | Open |
+| B10 | Resolve payouts that stay PENDING (status inquiry or manual resolve) | P1 | Missing feature | Open |
+| B11 | `POST user/change-password` and `PATCH user/profile` (D36) | P1 | Missing route | Open |
+| B12 | Manual balance adjustment (D22, Step 12) | P1 | Missing feature | Open |
+| B13 | File upload and storage for merchant documents and top-up receipts | P1 | Missing feature | Open |
+| B14 | Settlement: honour a method's own policy under a non-`FOLLOW_UPSTREAM` `'*'` (D34) | P1 | Settlement correctness | Open |
+| B15 | Settlement: resolve a provider per run before a second QRIS provider goes live | P1 | Settlement correctness | Open |
+| B16 | Finish SBI and NOBU before they can be activated | P1 | New providers | Open |
+| B17 | Split `GET permissions` into management and "mine" (D8) | P2 | Contract | Open |
+| B18 | Settlement run/batch history read endpoints | P2 | Missing feature | Open |
+| B19 | Excel export (Step 13) and statement comparison (Step 14) | P2 | Missing feature | Open |
+| B20 | Reconciliation app (D5): the four calls the frontend makes | P2 | Out of dashboard scope | Open |
+| B21 | Merchant-scoped read of its own settlement terms (D33 question 1) | P2 | Decision + route | Open |
+| B22 | Retire or remove a mistaken settlement-policy row (D33 question 2) | P2 | Decision + route | Open |
+| B23 | Allow clearing a merchant's shareholders to none? (D31 question) | P2 | Decision | Open |
+| B24 | Endpoint that lists `ProviderNameEnum` | P2 | Contract | Open |
+| B25 | Refuse retiring a provider that still has in-force windows | P2 | Guard | Open |
+| B26 | Restrict the `'*'` `FOLLOW_UPSTREAM` fan-out to purchase methods | P2 | Settlement noise | Open |
+| B27 | Should the policy POST refuse non-purchase methods? | P2 | Decision | Open |
+| B28 | Notifications: build an endpoint, or agree the bell goes | P2 | Decision | Open |
+| B29 | Business-day calendar (`businessDaysOnly`) | P2 | Missing feature | Open |
+| B30 | Small fixes and doc hygiene | P2 | Hygiene | Open |
 
 ---
 
 ## P0 — before production
 
 ### B1. Scope every read and write to the caller
+
+> **✅ Done 2026-11-30.**
+>
+> - **What was built:** `CallerScopeService` (`apps/dashboard/src/auth/scope/caller-scope.service.ts`), provided by the global `AuthModule`.
+>   - Controllers call it and pass the result to their services, which stay unaware of the caller.
+>   - Lists take a narrowed id array, applied even when empty.
+>   - Single records get a 403 for anyone else's id, whether or not the id exists.
+> - **Tests:** `caller-scope.service.spec.ts` (19 tests) covers each role, the 403s, an agent with no merchants (an empty list, not everything), and withdrawals including the agent itself.
+> - **Differences from the plan below:**
+>   - `GET merchant-detail` and `merchant-detail/dropdown` became admin-only (B2) instead of agent-scoped. The frontend only calls them for admins; an agent's merchant list comes from `agent/:agentId/merchants`.
+>   - `GET merchant/:merchantId/config` is also readable by an AGENT for its own merchants, because the merchant detail page loads it for every role.
+>   - `GET agent-detail/dropdown` is scoped too: a MERCHANT gets the agents holding a share in it, and an AGENT gets itself and its co-shareholders.
+>   - The create routes (`POST transactions/topup`, `/withdraw`) don't exist yet. B4 and B6 must take the holder from the token, as the table says.
 
 - **Why:** the frontend picks a merchant's or agent's own data by sending their id. Examples:
   - `balance/merchant/${userProfile.userId}` on Home;
@@ -109,6 +127,13 @@ The biggest gaps, in order:
 
 ### B2. Put `@Roles()` on every dashboard route
 
+> **✅ Done 2026-11-30.**
+>
+> - **What was built:** every route in `apps/dashboard` carries a `@Roles()` list, on the handler or its controller. The lists are nine purpose-named constants in `auth/auth.constant.ts`, plus `MERCHANT_REGISTRAR_ROLES` (B3).
+> - **Tests:** `auth/roles-coverage.spec.ts` loads every controller and fails on any route without a list. Only `AuthController`, `AppController` and `HealthController` are exempt.
+> - **Each list was checked against what the frontend calls for each role** (frontend `9d15eaf`). The table below is what is enforced; it differs from the original proposal in four places, marked **(changed)**.
+> - **One follow-up left:** `fee/config` keeps MERCHANT until the frontend's merchant config page loads it for admins only. See B30.
+
 - **Why:** `RolesGuard` is registered (`apps/dashboard/src/app/app.module.ts:86`), but most routes carry only `@CheckPolicies()`, which nothing reads. So any logged-in user can:
   - approve or reject transactions;
   - change merchant fees and shareholders;
@@ -119,31 +144,36 @@ The biggest gaps, in order:
   The frontend hides these from the wrong roles, which is not protection.
 - **Build:** add `@Roles()` per the table below, which follows what the frontend shows each role. Use or extend the named role lists in `auth/auth.constant.ts` instead of inline arrays. `MERCHANT_TERMS_ROLES` is a good model: it is named separately so widening one list doesn't widen another.
 
-| Route(s) | Roles |
+| Route(s) | Roles enforced (list) |
 |---|---|
-| `agent-detail`, `agent-detail/dropdown`, `agent-detail/update/:userId` | SUPER_ADMIN, ADMIN |
-| `agent-detail/:userId`, `agent/:agentId/merchants` | SUPER_ADMIN, ADMIN, AGENT (scoped, B1) |
-| `merchant-detail`, `merchant-detail/dropdown` | SUPER_ADMIN, ADMIN, AGENT (scoped) |
-| `merchant-detail/:userId` | all four (scoped) |
-| `merchant-detail/update/:userId` | SUPER_ADMIN, ADMIN |
-| `merchant-signature/*` | MERCHANT |
-| `merchant/:merchantId/config` | SUPER_ADMIN, ADMIN, MERCHANT (own, read) |
-| `merchant/:merchantId/provider`, `merchant/:merchantId/agent-shareholder` | `MERCHANT_TERMS_ROLES` (an agent must not set the fees it earns from) |
-| `fee/config` | SUPER_ADMIN, ADMIN |
-| `balance/aggregate/internal`, `/merchant`, `/agent` | SUPER_ADMIN, ADMIN (Step 12 asks for this on `internal` explicitly) |
-| `balance/merchant/:merchantId` | all four (scoped) |
-| `balance/agent/:agentId` | SUPER_ADMIN, ADMIN, AGENT (scoped) |
-| `transactions/*` list routes | all four (scoped) |
-| `transactions/*/resend-callback`, `/refresh-status`, `/notify-merchant` | SUPER_ADMIN, ADMIN |
-| `transactions/topup/approve`, `/reject`, `transactions/withdraw/approve`, `/reject` | SUPER_ADMIN, ADMIN |
-| `transactions/topup`, `transactions/withdraw` (create) | MERCHANT, AGENT (and admins, if they create on someone's behalf: decide) |
-| `settlement/settled`, `/unsettled`, `/settle` | SUPER_ADMIN, ADMIN |
-| `common/div`, `permissions`, `permissions/:id`, `auth-info`, `user/profile` | any logged-in (see B17 for `permissions`) |
+| `agent-detail`, `agent-detail/update/:userId` | SUPER_ADMIN, ADMIN (`AGENT_ADMIN_ROLES`) |
+| `agent-detail/dropdown` | all four, scoped (`DASHBOARD_ROLES`) **(changed:** the merchant detail and config pages name shareholders from it for every role) |
+| `agent-detail/:userId`, `agent/:agentId/merchants`, `balance/agent/:agentId` | SUPER_ADMIN, ADMIN, AGENT, scoped (`AGENT_READ_ROLES`) |
+| `merchant-detail`, `merchant-detail/dropdown` | SUPER_ADMIN, ADMIN (`MERCHANT_ADMIN_ROLES`) **(changed:** the frontend only calls them for admins) |
+| `merchant-detail/:userId`, `balance/merchant/:merchantId` | all four, scoped (`DASHBOARD_ROLES`) |
+| `merchant-detail/update/:userId`, `merchant/:merchantId/interval` | SUPER_ADMIN, ADMIN (`MERCHANT_ADMIN_ROLES`) |
+| `merchant-signature/*` | MERCHANT (`MERCHANT_INTEGRATION_ROLES`) |
+| `merchant/:merchantId/config` | all four, scoped, read (`DASHBOARD_ROLES`) **(changed:** an AGENT's merchant detail page loads it too) |
+| `merchant/:merchantId/provider`, `/agent-shareholder`, `/settlement-policy` | SUPER_ADMIN, ADMIN (`MERCHANT_TERMS_ROLES`) |
+| `fee/config` | SUPER_ADMIN, ADMIN, MERCHANT (`BASE_FEE_READ_ROLES`) **(changed, temporary:** the merchant config page loads it for every role; see B30) |
+| `balance/aggregate/internal`, `/merchant`, `/agent` | SUPER_ADMIN, ADMIN (`BALANCE_AGGREGATE_ROLES`) |
+| `transactions/*` list routes | all four, scoped (`DASHBOARD_ROLES`) |
+| `transactions/*/resend-callback`, `/refresh-status`, `/notify-merchant`, `transactions/withdraw/approve`, `/reject`, `settlement/*` | SUPER_ADMIN, ADMIN (`TRANSACTION_OPERATOR_ROLES`) |
+| `transactions/topup/approve`, `/reject` (B5, not built) | `TRANSACTION_OPERATOR_ROLES`, when built |
+| `transactions/topup`, `transactions/withdraw` (create; B4, B6, not built) | MERCHANT, AGENT, holder from the token (and admins, if they create on someone's behalf: decide) |
+| `common/div`, `permissions`, `permissions/:id`, `user/profile` | all four (`DASHBOARD_ROLES`; keeps machine principals out). See B17 for `permissions` |
+| `auth-info` | none, exempt: any signed-in caller, echoing its own token |
 
 - **Done when:** each route has a role gate, and a test shows a wrong-role token gets 403.
-- **Refs:** D3 (its write-up still says `RolesGuard` is not registered; that's stale, see B30), D9.
+- **Refs:** D3 and D9, both brought up to date on 2026-11-30.
 
 ### B3. Fix `MERCHANT_REGISTRAR_ROLES`
+
+> **✅ Done 2026-11-30.** Decided: agents can no longer register merchants.
+>
+> - **The role list:** `MERCHANT_REGISTRAR_ROLES` is `[ROLE.SUPER_ADMIN, ROLE.ADMIN]`. An AGENT gets a 403.
+> - **The service:** `registerMerchant` lost its `registrarIsAgent` branch and its `authInfo` parameter. No registrar can be an agent now, so no 0% `AgentShareholder` row is written; an admin adds shareholders on the shareholder tab. Merchants an agent registered earlier keep their row. The stale `RolesGuard` comment about that branch is gone too.
+> - **UAT harness:** `apps/uat-local` registered merchants, posted fees and shareholders, and read config as `agentinternal`. Those calls now use the super admin. `05.merchant-fee` now asserts there is no extra shareholder row, and `base-fee.spec.ts` now expects an AGENT to get a 403 from `fee/config`. The suites compile but weren't run: they need the local stack.
 
 - **Why:**
   - The frontend moved Create Merchant from AGENT to SUPER_ADMIN/ADMIN (`cdb3dcb`).
@@ -444,16 +474,17 @@ The biggest gaps, in order:
 - **Nobu token cache:** `NobuQrisAuthService.resolveToken()` caches Nobu's token under `providerName: ProviderNameEnum.SBI`.
 - **`docs/upstream/sbi.md` §6** still lists "No SBI branch in `DisbursementService.route()`"; it exists since `7bd58d8`.
 - **Leftover route:** remove `GET merchant/:merchantId/interval`. It returns only `{ userId }`, and nothing calls it.
-- **`dashboard-migration.md` D3:** its write-up still says `RolesGuard` is "deliberately not registered". It is registered (`app.module.ts:86`). Bring the write-up in line with its own Decisions-table row.
+- ~~**`dashboard-migration.md` D3:** its write-up still says `RolesGuard` is "deliberately not registered".~~ ✅ Done 2026-11-30, with B1–B3.
+- **Drop MERCHANT from `BASE_FEE_READ_ROLES`** (`auth/auth.constant.ts`) once the frontend's merchant config page loads `fee/config` for admins only (`useProviders()` in `config-merchant-provider/index.tsx`). Until then a merchant can read every provider's base rates. It is kept only so that page doesn't 403.
 - **D10:** decide how to baseline migrations. The dev DB has tables from `db push`, but no migration history.
 - **`MotionPay` / `Jatelindo` credentials removed from `apps/transaction/.env.test`** in `7bd58d8` remain in git history. The commit says to treat them as exposed: rotate them.
-- **Registrar 0% shareholder:** mostly moot once agents stop registering merchants (B3). It still applies to existing agent-registered merchants, where the shareholder tab's even split gives those 0% rows a share. Decide whether the auto-split should skip 0% rows.
+- **Registrar 0% shareholder:** no new ones since B3, because `registerMerchant` no longer writes one. It still applies to merchants agents registered earlier, where the shareholder tab's even split gives those 0% rows a share. Decide whether the auto-split should skip 0% rows.
 
 ---
 
 ## Suggested order
 
-1. **B1–B3 together.** They touch every controller once, and the frontend needs no change for B1/B2. B3 is a one-line role change, plus a decision.
+1. ✅ **B1–B3 together — done 2026-11-30.** They touched every controller once, and the frontend needed no change. B3's decision: agents no longer register merchants.
 2. **B4–B7, B13**, if top-ups and withdrawals are in the first release. B6's contract decision (D21) comes first, and B13 lets the top-up receipt and merchant documents be real.
 3. **B11.** Small, and the frontend already has the forms.
 4. **B8 and B9.** Decide which of the stubbed actions are kept; build those, and remove the rest with their buttons.
@@ -467,46 +498,46 @@ Each time a task lands, record it in `dashboard-migration.md` (§2 row status, a
 
 ## Appendix A — every frontend call against the backend
 
-Generated from `src/api/*.ts` (frontend) and `apps/dashboard/src/**/*.controller.ts` (backend) at the commits above. "`@Roles` today" is what the handler or its controller declares; "any logged-in" means only `JwtAuthGuard` applies. Excluded: the frontend's own mock (`home/line`, `home/pie`, `notifications`, see B28) and the external region API (`emsifa.com/api-wilayah-indonesia`, called from the browser).
+Generated from `src/api/*.ts` (frontend) and `apps/dashboard/src/**/*.controller.ts` (backend) at the commits above. The `@Roles` column was regenerated from the code on 2026-11-30, after B1–B3. It names the role list the handler or its controller declares (a handler's own list wins); the lists' members are in B2's table and `auth/auth.constant.ts`. Before B1–B3, every route below except `super-admin/*`, the two registrations and settlement-policy was open to any logged-in user. Excluded: the frontend's own mock (`home/line`, `home/pie`, `notifications`, see B28) and the external region API (`emsifa.com/api-wilayah-indonesia`, called from the browser).
 
-| # | Method | Path | Frontend caller | Backend handler | `@Roles` today | Status |
+| # | Method | Path | Frontend caller | Backend handler | `@Roles` (2026-11-30) | Status |
 |---|---|---|---|---|---|---|
-| 1 | GET | `agent-detail` | `src/api/agent.api.ts:7` | `findAll` (`modules/agent-detail/agent-detail.controller.ts:28`) | any logged-in | ✅ Exists |
-| 2 | GET | `agent-detail/:id` | `src/api/agent.api.ts:11` | `findOne` (`modules/agent-detail/agent-detail.controller.ts:51`) | any logged-in | ✅ Exists |
-| 3 | GET | `agent-detail/dropdown` | `src/api/agent.api.ts:23` | `findAllNames` (`modules/agent-detail/agent-detail.controller.ts:43`) | any logged-in | ✅ Exists |
-| 4 | PATCH | `agent-detail/update/:id` | `src/api/agent.api.ts:45` | `update` (`modules/agent-detail/agent-detail.controller.ts:59`) | any logged-in | ✅ Exists |
-| 5 | GET | `agent/:id/merchants` | `src/api/agent.api.ts:17` | `findMerchantsByAgentId` (`modules/config-agent/config-agent.controller.ts:18`) | any logged-in | ✅ Exists |
-| 6 | POST | `auth-info` | `src/api/auth.api.ts:16` | `authInfo` (`auth/auth.controller.ts:36`) | any logged-in | ✅ Exists |
-| 7 | GET | `balance/agent/:id` | `src/api/balance.api.ts:15` | `agentBalance` (`modules/balance/balance.controller.ts:63`) | any logged-in | ✅ Exists |
-| 8 | GET | `balance/aggregate/agent` | `src/api/balance.api.ts:11` | `aggregateAgent` (`modules/balance/balance.controller.ts:45`) | any logged-in | ✅ Exists |
-| 9 | GET | `balance/aggregate/internal` | `src/api/balance.api.ts:7` | `aggregateInternal` (`modules/balance/balance.controller.ts:29`) | any logged-in | ✅ Exists |
-| 10 | GET | `balance/aggregate/merchant` | `src/api/balance.api.ts:19` | `aggregateMerchant` (`modules/balance/balance.controller.ts:37`) | any logged-in | ✅ Exists |
-| 11 | GET | `balance/merchant/:id` | `src/api/balance.api.ts:23` | `merchantBalance` (`modules/balance/balance.controller.ts:53`) | any logged-in | ✅ Exists |
-| 12 | GET | `common/div` | `src/api/config-common.api.ts:6` | `findManyByDiv` (`modules/config-common/config-common.controller.ts:19`) | any logged-in | ✅ Exists |
-| 13 | GET | `fee/config` | `src/api/provider.api.ts:6` | `findAllConfig` (`modules/config-fee/config-fee.controller.ts:18`) | any logged-in | ✅ Exists |
+| 1 | GET | `agent-detail` | `src/api/agent.api.ts:7` | `findAll` (`modules/agent-detail/agent-detail.controller.ts:28`) | `AGENT_ADMIN_ROLES` | ✅ Exists |
+| 2 | GET | `agent-detail/:id` | `src/api/agent.api.ts:11` | `findOne` (`modules/agent-detail/agent-detail.controller.ts:51`) | `AGENT_READ_ROLES` | ✅ Exists |
+| 3 | GET | `agent-detail/dropdown` | `src/api/agent.api.ts:23` | `findAllNames` (`modules/agent-detail/agent-detail.controller.ts:43`) | `DASHBOARD_ROLES` | ✅ Exists |
+| 4 | PATCH | `agent-detail/update/:id` | `src/api/agent.api.ts:45` | `update` (`modules/agent-detail/agent-detail.controller.ts:59`) | `AGENT_ADMIN_ROLES` | ✅ Exists |
+| 5 | GET | `agent/:id/merchants` | `src/api/agent.api.ts:17` | `findMerchantsByAgentId` (`modules/config-agent/config-agent.controller.ts:18`) | `AGENT_READ_ROLES` | ✅ Exists |
+| 6 | POST | `auth-info` | `src/api/auth.api.ts:16` | `authInfo` (`auth/auth.controller.ts:36`) | none (exempt) | ✅ Exists |
+| 7 | GET | `balance/agent/:id` | `src/api/balance.api.ts:15` | `agentBalance` (`modules/balance/balance.controller.ts:63`) | `AGENT_READ_ROLES` | ✅ Exists |
+| 8 | GET | `balance/aggregate/agent` | `src/api/balance.api.ts:11` | `aggregateAgent` (`modules/balance/balance.controller.ts:45`) | `BALANCE_AGGREGATE_ROLES` | ✅ Exists |
+| 9 | GET | `balance/aggregate/internal` | `src/api/balance.api.ts:7` | `aggregateInternal` (`modules/balance/balance.controller.ts:29`) | `BALANCE_AGGREGATE_ROLES` | ✅ Exists |
+| 10 | GET | `balance/aggregate/merchant` | `src/api/balance.api.ts:19` | `aggregateMerchant` (`modules/balance/balance.controller.ts:37`) | `BALANCE_AGGREGATE_ROLES` | ✅ Exists |
+| 11 | GET | `balance/merchant/:id` | `src/api/balance.api.ts:23` | `merchantBalance` (`modules/balance/balance.controller.ts:53`) | `DASHBOARD_ROLES` | ✅ Exists |
+| 12 | GET | `common/div` | `src/api/config-common.api.ts:6` | `findManyByDiv` (`modules/config-common/config-common.controller.ts:19`) | `DASHBOARD_ROLES` | ✅ Exists |
+| 13 | GET | `fee/config` | `src/api/provider.api.ts:6` | `findAllConfig` (`modules/config-fee/config-fee.controller.ts:18`) | `BASE_FEE_READ_ROLES` | ✅ Exists |
 | 14 | POST | `login` | `src/api/auth.api.ts:7` | `login` (`auth/auth.controller.ts:26`) | public (`@PublicApi()`) | ✅ Exists |
-| 15 | GET | `merchant-detail` | `src/api/merchant.api.ts:14` | `findAll` (`modules/merchant-detail/merchant-detail.controller.ts:34`) | any logged-in | ✅ Exists |
-| 16 | GET | `merchant-detail/:id` | `src/api/merchant.api.ts:22` | `findOne` (`modules/merchant-detail/merchant-detail.controller.ts:54`) | any logged-in | ✅ Exists |
-| 17 | GET | `merchant-detail/dropdown` | `src/api/merchant.api.ts:28` | `findAllNames` (`modules/merchant-detail/merchant-detail.controller.ts:46`) | any logged-in | ✅ Exists |
-| 18 | PATCH | `merchant-detail/update/:id` | `src/api/merchant.api.ts:62` | `update` (`modules/merchant-detail/merchant-detail.controller.ts:62`) | any logged-in | ✅ Exists |
-| 19 | PUT | `merchant-signature/allowed-ips` | `src/api/merchant-signature.api.ts:28` | `updateAllowedIps` (`modules/merchant-signature/merchant-signature.controller.ts:68`) | any logged-in | ✅ Exists |
-| 20 | GET | `merchant-signature/generate-secret-key` | `src/api/merchant-signature.api.ts:7` | `generateSharedSecretKey` (`modules/merchant-signature/merchant-signature.controller.ts:29`) | any logged-in | ✅ Exists |
-| 21 | POST | `merchant-signature/register-webhook-url` | `src/api/merchant-signature.api.ts:13` | `registerWebhookUrl` (`modules/merchant-signature/merchant-signature.controller.ts:41`) | any logged-in | ✅ Exists |
-| 22 | GET | `merchant-signature/status` | `src/api/merchant-signature.api.ts:21` | `status` (`modules/merchant-signature/merchant-signature.controller.ts:87`) | any logged-in | ✅ Exists |
-| 23 | POST | `merchant/:id/agent-shareholder` | `src/api/config-merchant.api.ts:27` | `upsertAgentShareholder` (`modules/config-merchant/config-merchant.controller.ts:74`) | any logged-in | ✅ Exists |
-| 24 | GET | `merchant/:id/config` | `src/api/config-merchant.api.ts:6` | `findAllConfigByMerchantId` (`modules/config-merchant/config-merchant.controller.ts:51`) | any logged-in | ✅ Exists |
-| 25 | POST | `merchant/:id/provider` | `src/api/config-merchant.api.ts:17` | `upsertProvider` (`modules/config-merchant/config-merchant.controller.ts:61`) | any logged-in | ✅ Exists |
+| 15 | GET | `merchant-detail` | `src/api/merchant.api.ts:14` | `findAll` (`modules/merchant-detail/merchant-detail.controller.ts:34`) | `MERCHANT_ADMIN_ROLES` | ✅ Exists |
+| 16 | GET | `merchant-detail/:id` | `src/api/merchant.api.ts:22` | `findOne` (`modules/merchant-detail/merchant-detail.controller.ts:54`) | `DASHBOARD_ROLES` | ✅ Exists |
+| 17 | GET | `merchant-detail/dropdown` | `src/api/merchant.api.ts:28` | `findAllNames` (`modules/merchant-detail/merchant-detail.controller.ts:46`) | `MERCHANT_ADMIN_ROLES` | ✅ Exists |
+| 18 | PATCH | `merchant-detail/update/:id` | `src/api/merchant.api.ts:62` | `update` (`modules/merchant-detail/merchant-detail.controller.ts:62`) | `MERCHANT_ADMIN_ROLES` | ✅ Exists |
+| 19 | PUT | `merchant-signature/allowed-ips` | `src/api/merchant-signature.api.ts:28` | `updateAllowedIps` (`modules/merchant-signature/merchant-signature.controller.ts:68`) | `MERCHANT_INTEGRATION_ROLES` | ✅ Exists |
+| 20 | GET | `merchant-signature/generate-secret-key` | `src/api/merchant-signature.api.ts:7` | `generateSharedSecretKey` (`modules/merchant-signature/merchant-signature.controller.ts:29`) | `MERCHANT_INTEGRATION_ROLES` | ✅ Exists |
+| 21 | POST | `merchant-signature/register-webhook-url` | `src/api/merchant-signature.api.ts:13` | `registerWebhookUrl` (`modules/merchant-signature/merchant-signature.controller.ts:41`) | `MERCHANT_INTEGRATION_ROLES` | ✅ Exists |
+| 22 | GET | `merchant-signature/status` | `src/api/merchant-signature.api.ts:21` | `status` (`modules/merchant-signature/merchant-signature.controller.ts:87`) | `MERCHANT_INTEGRATION_ROLES` | ✅ Exists |
+| 23 | POST | `merchant/:id/agent-shareholder` | `src/api/config-merchant.api.ts:27` | `upsertAgentShareholder` (`modules/config-merchant/config-merchant.controller.ts:74`) | `MERCHANT_TERMS_ROLES` | ✅ Exists |
+| 24 | GET | `merchant/:id/config` | `src/api/config-merchant.api.ts:6` | `findAllConfigByMerchantId` (`modules/config-merchant/config-merchant.controller.ts:51`) | `DASHBOARD_ROLES` | ✅ Exists |
+| 25 | POST | `merchant/:id/provider` | `src/api/config-merchant.api.ts:17` | `upsertProvider` (`modules/config-merchant/config-merchant.controller.ts:61`) | `MERCHANT_TERMS_ROLES` | ✅ Exists |
 | 26 | GET | `merchant/:id/settlement-policy` | `src/api/merchant-settlement-policy.api.ts:7` | `findAllSettlementPolicyByMerchantId` (`modules/config-merchant/config-merchant.controller.ts:109`) | `MERCHANT_TERMS_ROLES` | ✅ Exists |
 | 27 | POST | `merchant/:id/settlement-policy` | `src/api/merchant-settlement-policy.api.ts:20` | `upsertSettlementPolicy` (`modules/config-merchant/config-merchant.controller.ts:87`) | `MERCHANT_TERMS_ROLES` | ✅ Exists |
-| 28 | GET | `permissions` | `src/api/auth.api.ts:11` | `findAll` (`modules/permission/permission.controller.ts:24`) | any logged-in | ✅ Exists (B17) |
-| 29 | GET | `permissions/:id` | `src/api/permission.api.ts:12` | `findOne` (`modules/permission/permission.controller.ts:32`) | any logged-in | ✅ Exists |
+| 28 | GET | `permissions` | `src/api/auth.api.ts:11` | `findAll` (`modules/permission/permission.controller.ts:24`) | `DASHBOARD_ROLES` | ✅ Exists (B17) |
+| 29 | GET | `permissions/:id` | `src/api/permission.api.ts:12` | `findOne` (`modules/permission/permission.controller.ts:32`) | `DASHBOARD_ROLES` | ✅ Exists |
 | 30 | GET | `reconciliation/calculate` | `src/api/reconciliation.api.ts:42` | — | — | ❌ Missing, out of dashboard scope (B20) |
 | 31 | POST | `reconciliation/file-upload/csv` | `src/api/reconciliation.api.ts:53` | — | — | ❌ Missing, out of dashboard scope (B20) |
 | 32 | GET | `reconciliation/recon` | `src/api/reconciliation.api.ts:14` | — | — | ❌ Missing, out of dashboard scope (B20) |
 | 33 | GET | `reconciliation/unrecon` | `src/api/reconciliation.api.ts:28` | — | — | ❌ Missing, out of dashboard scope (B20) |
-| 34 | POST | `settlement/settle` | `src/api/settlement.api.ts:36` | `settle` (`modules/settlement/settlement.controller.ts:51`) | any logged-in | 🟡 Stub (B8) |
-| 35 | GET | `settlement/settled` | `src/api/settlement.api.ts:30` | `findAllSettled` (`modules/settlement/settlement.controller.ts:24`) | any logged-in | ✅ Exists |
-| 36 | GET | `settlement/unsettled` | `src/api/settlement.api.ts:13` | `findAllUnsettled` (`modules/settlement/settlement.controller.ts:35`) | any logged-in | ✅ Exists |
+| 34 | POST | `settlement/settle` | `src/api/settlement.api.ts:36` | `settle` (`modules/settlement/settlement.controller.ts:51`) | `TRANSACTION_OPERATOR_ROLES` | 🟡 Stub (B8) |
+| 35 | GET | `settlement/settled` | `src/api/settlement.api.ts:30` | `findAllSettled` (`modules/settlement/settlement.controller.ts:24`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists |
+| 36 | GET | `settlement/unsettled` | `src/api/settlement.api.ts:13` | `findAllUnsettled` (`modules/settlement/settlement.controller.ts:35`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists |
 | 37 | GET | `super-admin/base-fee` | `src/api/super-admin.api.ts:42` | `findAllBaseFee` (`super-admin/super-admin.controller.ts:59`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
 | 38 | POST | `super-admin/base-fee` | `src/api/super-admin.api.ts:47` | `upsertBaseFee` (`super-admin/super-admin.controller.ts:48`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
 | 39 | GET | `super-admin/provider` | `src/api/super-admin.api.ts:27` | `findAllProvider` (`super-admin/super-admin.controller.ts:110`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
@@ -516,26 +547,26 @@ Generated from `src/api/*.ts` (frontend) and `apps/dashboard/src/**/*.controller
 | 43 | POST | `super-admin/reset-password` | `src/api/super-admin.api.ts:17` | `resetPassword` (`super-admin/super-admin.controller.ts:40`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
 | 44 | GET | `super-admin/settlement-window` | `src/api/super-admin.api.ts:52` | `findAllSettlementWindow` (`super-admin/super-admin.controller.ts:141`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
 | 45 | POST | `super-admin/settlement-window` | `src/api/super-admin.api.ts:57` | `upsertSettlementWindow` (`super-admin/super-admin.controller.ts:123`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
-| 46 | GET | `transactions/disbursement` | `src/api/transaction-disbursement.api.ts:14` | `findAll` (`modules/disbursement/disbursement.controller.ts:24`) | any logged-in | ✅ Exists |
-| 47 | POST | `transactions/disbursement/notify-merchant` | `src/api/transaction-disbursement.api.ts:32` | `notifyMerchant` (`modules/disbursement/disbursement.controller.ts:70`) | any logged-in | 🟡 Stub (B9) |
-| 48 | POST | `transactions/disbursement/refresh-status` | `src/api/transaction-disbursement.api.ts:26` | `refreshStatus` (`modules/disbursement/disbursement.controller.ts:56`) | any logged-in | 🟡 Stub (B9, B10) |
-| 49 | POST | `transactions/disbursement/resend-callback` | `src/api/transaction-disbursement.api.ts:20` | `resendCallback` (`modules/disbursement/disbursement.controller.ts:42`) | any logged-in | 🟡 Stub (B9) |
-| 50 | GET | `transactions/purchase` | `src/api/transaction-purchase.api.ts:14` | `findAll` (`modules/purchase/purchase.controller.ts:24`) | any logged-in | ✅ Exists |
-| 51 | POST | `transactions/purchase/notify-merchant` | `src/api/transaction-purchase.api.ts:32` | `notifyMerchant` (`modules/purchase/purchase.controller.ts:68`) | any logged-in | 🟡 Stub (B9) |
-| 52 | POST | `transactions/purchase/refresh-status` | `src/api/transaction-purchase.api.ts:26` | `refreshStatus` (`modules/purchase/purchase.controller.ts:54`) | any logged-in | 🟡 Stub (B9) |
-| 53 | POST | `transactions/purchase/resend-callback` | `src/api/transaction-purchase.api.ts:20` | `resendCallback` (`modules/purchase/purchase.controller.ts:40`) | any logged-in | 🟡 Stub (B9) |
-| 54 | GET | `transactions/topup` | `src/api/transaction-top-up.api.ts:32` | `findAll` (`modules/topup/topup.controller.ts:21`) | any logged-in | ✅ Exists |
+| 46 | GET | `transactions/disbursement` | `src/api/transaction-disbursement.api.ts:14` | `findAll` (`modules/disbursement/disbursement.controller.ts:24`) | `DASHBOARD_ROLES` | ✅ Exists |
+| 47 | POST | `transactions/disbursement/notify-merchant` | `src/api/transaction-disbursement.api.ts:32` | `notifyMerchant` (`modules/disbursement/disbursement.controller.ts:70`) | `TRANSACTION_OPERATOR_ROLES` | 🟡 Stub (B9) |
+| 48 | POST | `transactions/disbursement/refresh-status` | `src/api/transaction-disbursement.api.ts:26` | `refreshStatus` (`modules/disbursement/disbursement.controller.ts:56`) | `TRANSACTION_OPERATOR_ROLES` | 🟡 Stub (B9, B10) |
+| 49 | POST | `transactions/disbursement/resend-callback` | `src/api/transaction-disbursement.api.ts:20` | `resendCallback` (`modules/disbursement/disbursement.controller.ts:42`) | `TRANSACTION_OPERATOR_ROLES` | 🟡 Stub (B9) |
+| 50 | GET | `transactions/purchase` | `src/api/transaction-purchase.api.ts:14` | `findAll` (`modules/purchase/purchase.controller.ts:24`) | `DASHBOARD_ROLES` | ✅ Exists |
+| 51 | POST | `transactions/purchase/notify-merchant` | `src/api/transaction-purchase.api.ts:32` | `notifyMerchant` (`modules/purchase/purchase.controller.ts:68`) | `TRANSACTION_OPERATOR_ROLES` | 🟡 Stub (B9) |
+| 52 | POST | `transactions/purchase/refresh-status` | `src/api/transaction-purchase.api.ts:26` | `refreshStatus` (`modules/purchase/purchase.controller.ts:54`) | `TRANSACTION_OPERATOR_ROLES` | 🟡 Stub (B9) |
+| 53 | POST | `transactions/purchase/resend-callback` | `src/api/transaction-purchase.api.ts:20` | `resendCallback` (`modules/purchase/purchase.controller.ts:40`) | `TRANSACTION_OPERATOR_ROLES` | 🟡 Stub (B9) |
+| 54 | GET | `transactions/topup` | `src/api/transaction-top-up.api.ts:32` | `findAll` (`modules/topup/topup.controller.ts:21`) | `DASHBOARD_ROLES` | ✅ Exists |
 | 55 | POST | `transactions/topup` | `src/api/transaction-top-up.api.ts:6` | — | — | ❌ Missing (B4) |
 | 56 | POST | `transactions/topup/approve` | `src/api/transaction-top-up.api.ts:12` | — | — | ❌ Missing (B5) |
 | 57 | POST | `transactions/topup/reject` | `src/api/transaction-top-up.api.ts:18` | — | — | ❌ Missing (B5) |
-| 58 | GET | `transactions/withdraw` | `src/api/transaction-withdrawal.api.ts:32` | `findAll` (`modules/withdraw/withdraw.controller.ts:24`) | any logged-in | ✅ Exists |
+| 58 | GET | `transactions/withdraw` | `src/api/transaction-withdrawal.api.ts:32` | `findAll` (`modules/withdraw/withdraw.controller.ts:24`) | `DASHBOARD_ROLES` | ✅ Exists |
 | 59 | POST | `transactions/withdraw` | `src/api/transaction-withdrawal.api.ts:6` | — | — | ❌ Missing (B6) |
-| 60 | POST | `transactions/withdraw/approve` | `src/api/transaction-withdrawal.api.ts:12` | `approve` (`modules/withdraw/withdraw.controller.ts:42`) | any logged-in | 🟡 Stub (B7) |
-| 61 | POST | `transactions/withdraw/reject` | `src/api/transaction-withdrawal.api.ts:18` | `reject` (`modules/withdraw/withdraw.controller.ts:55`) | any logged-in | 🟡 Stub (B7) |
+| 60 | POST | `transactions/withdraw/approve` | `src/api/transaction-withdrawal.api.ts:12` | `approve` (`modules/withdraw/withdraw.controller.ts:42`) | `TRANSACTION_OPERATOR_ROLES` | 🟡 Stub (B7) |
+| 61 | POST | `transactions/withdraw/reject` | `src/api/transaction-withdrawal.api.ts:18` | `reject` (`modules/withdraw/withdraw.controller.ts:55`) | `TRANSACTION_OPERATOR_ROLES` | 🟡 Stub (B7) |
 | 62 | POST | `user/admin/register-agent` | `src/api/agent.api.ts:29` | `registerAgent` (`modules/user/user.controller.ts:55`) | `AGENT_ADMIN_ROLES` | ✅ Exists |
 | 63 | POST | `user/admin/register-merchant` | `src/api/merchant.api.ts:34` | `registerMerchant` (`modules/user/user.controller.ts:41`) | `MERCHANT_REGISTRAR_ROLES` | ✅ Exists (B3) |
 | 64 | POST | `user/change-password` | `src/api/user.api.ts:11` | — | — | ❌ Missing (B11) |
-| 65 | GET | `user/profile` | `src/api/user.api.ts:6` | `profile` (`modules/user/user.controller.ts:33`) | any logged-in | ✅ Exists |
+| 65 | GET | `user/profile` | `src/api/user.api.ts:6` | `profile` (`modules/user/user.controller.ts:33`) | `DASHBOARD_ROLES` | ✅ Exists |
 | 66 | PATCH | `user/profile` | `src/api/user.api.ts:15` | — | — | ❌ Missing (B11) |
 
 **Backend route nothing calls:** `GET merchant/:merchantId/interval` (`modules/config-merchant/config-merchant.controller.ts:41`), see B30. `GET app` and `GET health` are infrastructure.
