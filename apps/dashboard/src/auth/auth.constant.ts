@@ -82,13 +82,37 @@ export const MERCHANT_TERMS_ROLES: ROLE[] = [ROLE.SUPER_ADMIN, ROLE.ADMIN];
 
 /**
  * Roles permitted to act on a transaction rather than read it: approve or
- * reject, resend a callback, re-poll a provider, re-notify a merchant - and the
- * settlement screens, which list every merchant's money at once.
+ * reject a top-up or a withdrawal, resend a callback, re-poll a provider,
+ * re-notify a merchant - and the settlement screens, which list every
+ * merchant's money at once.
  */
 export const TRANSACTION_OPERATOR_ROLES: ROLE[] = [
   ROLE.SUPER_ADMIN,
   ROLE.ADMIN,
 ];
+
+/**
+ * Roles permitted to request a top-up of their own balance.
+ *
+ * MERCHANT only: `TopUpTransaction` has a `merchantId` and no other holder, and
+ * the frontend shows the top-up form to merchants alone. The top-up is always
+ * for the caller's own merchant, never one named in the body.
+ *
+ * `RolesGuard` lets SUPER_ADMIN through regardless, and a super admin has no
+ * merchant balance to top up, so `TopupService.create` refuses every role but
+ * MERCHANT itself.
+ */
+export const TOPUP_REQUESTER_ROLES: ROLE[] = [ROLE.MERCHANT];
+
+/**
+ * Roles permitted to withdraw their own available balance.
+ *
+ * `WithdrawTransaction` is keyed by `userId` + `userRole`, so an AGENT can hold
+ * one as well as a MERCHANT, and the frontend shows the form to both. The
+ * holder is always the caller. As with top-ups, `WithdrawService.create`
+ * refuses the admin roles `RolesGuard` lets through.
+ */
+export const WITHDRAW_REQUESTER_ROLES: ROLE[] = [ROLE.AGENT, ROLE.MERCHANT];
 
 /**
  * Roles permitted to read totals across every holder of a kind, including the

@@ -2,6 +2,7 @@ import { Body, Controller, Get, Post, Query } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiBody,
+  ApiCreatedResponse,
   ApiOkResponse,
   ApiOperation,
   ApiTags,
@@ -9,6 +10,7 @@ import {
 import {
   DASHBOARD_ROLES,
   TRANSACTION_OPERATOR_ROLES,
+  WITHDRAW_REQUESTER_ROLES,
 } from '../../auth/auth.constant';
 import { CheckPolicies, CurrentAuthInfo, Roles } from '../../auth/decorator';
 import { AuthInfoDto } from '../../auth/dto/auth-info.dto';
@@ -17,7 +19,11 @@ import { Page, Pagination } from '../../shared/pagination';
 import type { Pageable } from '../../shared/pagination';
 import { ResponseDto, ResponseStatus } from '../../shared/response.dto';
 import { FilterTransactionDto } from '../transaction-shared';
-import { StatusWithdrawalDto } from './dto/status-withdrawal.dto';
+import { CreateWithdrawalDto } from './dto/create-withdrawal.dto';
+import {
+  ApproveWithdrawalDto,
+  StatusWithdrawalDto,
+} from './dto/status-withdrawal.dto';
 import { WithdrawTransactionDto } from './dto/withdraw-transaction.dto';
 import { WithdrawService } from './withdraw.service';
 
@@ -48,34 +54,54 @@ export class WithdrawController {
     return this.withdrawService.findAll(pageable, filter, holderIds);
   }
 
-  // POST / is not ported yet - it depends on the fee-calculation and
-  // balance-ledger subsystems. See docs/dashboard-migration.md.
+  /**
+   * A merchant or an agent withdraws from its own available balance. Writes a
+   * PENDING withdrawal and reserves the amount plus fees; an admin then pays
+   * it out and approves it, or rejects it.
+   */
+  @Post()
+  @Roles(...WITHDRAW_REQUESTER_ROLES)
+  @CheckPolicies()
+  @ApiOperation({ summary: 'Withdraw from the caller available balance' })
+  @ApiBody({ type: CreateWithdrawalDto })
+  @ApiCreatedResponse({ type: WithdrawTransactionDto })
+  async create(
+    @CurrentAuthInfo() authInfo: AuthInfoDto,
+    @Body() dto: CreateWithdrawalDto,
+  ): Promise<ResponseDto<WithdrawTransactionDto>> {
+    const data = await this.withdrawService.create(authInfo, dto);
+    return new ResponseDto({ status: ResponseStatus.CREATED, data });
+  }
 
   /**
-   * STUB - see docs/dashboard-migration.md §2.3, row 40. Wired for the
-   * frontend to integrate against; the balance-ledger write is pending D17.
+   * Approve a PENDING withdrawal. `MANUAL` records that the admin paid it and
+   * settles the reservation; `API` is refused until provider payouts are
+   * built (B7).
    */
   @Post('approve')
   @Roles(...TRANSACTION_OPERATOR_ROLES)
   @CheckPolicies()
-  @ApiOperation({ summary: 'Approve a pending withdrawal (stub, see D17)' })
-  @ApiBody({ type: StatusWithdrawalDto })
-  async approve(@Body() dto: StatusWithdrawalDto): Promise<ResponseDto<null>> {
-    await this.withdrawService.approve(dto);
+  @ApiOperation({ summary: 'Approve a pending withdrawal (MANUAL only)' })
+  @ApiBody({ type: ApproveWithdrawalDto })
+  async approve(
+    @CurrentAuthInfo() authInfo: AuthInfoDto,
+    @Body() dto: ApproveWithdrawalDto,
+  ): Promise<ResponseDto<null>> {
+    await this.withdrawService.approve(authInfo, dto);
     return new ResponseDto({ status: ResponseStatus.UPDATED });
   }
 
-  /**
-   * STUB - see docs/dashboard-migration.md §2.3, row 41. Same status as
-   * `approve` above.
-   */
+  /** Reject a PENDING withdrawal and return its reservation. */
   @Post('reject')
   @Roles(...TRANSACTION_OPERATOR_ROLES)
   @CheckPolicies()
-  @ApiOperation({ summary: 'Reject a pending withdrawal (stub, see D17)' })
+  @ApiOperation({ summary: 'Reject a pending withdrawal' })
   @ApiBody({ type: StatusWithdrawalDto })
-  async reject(@Body() dto: StatusWithdrawalDto): Promise<ResponseDto<null>> {
-    await this.withdrawService.reject(dto);
+  async reject(
+    @CurrentAuthInfo() authInfo: AuthInfoDto,
+    @Body() dto: StatusWithdrawalDto,
+  ): Promise<ResponseDto<null>> {
+    await this.withdrawService.reject(authInfo, dto);
     return new ResponseDto({ status: ResponseStatus.UPDATED });
   }
 }

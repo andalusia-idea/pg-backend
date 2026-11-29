@@ -19,7 +19,7 @@ import {
   holderKey,
   snapshotKey,
 } from './balance.movement';
-import type { BalanceTx } from './balance.type';
+import type { BalanceWriteTx } from './balance.type';
 
 export type ReserveParams = {
   holderType: BalanceHolderTypeEnum;
@@ -57,7 +57,7 @@ export class BalanceService {
    * `P2002` rather than crediting twice. Callers that expect replays - webhooks
    * especially - should catch that specific code and treat it as success.
    */
-  async post(tx: BalanceTx, movement: BalanceMovement): Promise<void> {
+  async post(tx: BalanceWriteTx, movement: BalanceMovement): Promise<void> {
     assertTransactionClient(tx);
     const legs = this.validate(movement);
 
@@ -119,7 +119,10 @@ export class BalanceService {
    * no row at all. Two withdrawals for more than the balance cannot both pass,
    * which is the defect `if (balance >= amount)` in the legacy code has.
    */
-  async reserve(tx: BalanceTx, params: ReserveParams): Promise<ReserveResult> {
+  async reserve(
+    tx: BalanceWriteTx,
+    params: ReserveParams,
+  ): Promise<ReserveResult> {
     assertTransactionClient(tx);
     assertPositiveMoney(params.amount, 'reserve amount');
 
@@ -181,7 +184,7 @@ export class BalanceService {
    * SQL does not fire it - `updatedAt` and `updatedBy` are set explicitly here.
    */
   private async applyToSnapshot(
-    tx: BalanceTx,
+    tx: BalanceWriteTx,
     leg: BalanceLeg,
     entryId: bigint,
     updatedBy: number,
@@ -272,10 +275,10 @@ export class BalanceService {
 /**
  * Refuse a root client.
  *
- * `Prisma.TransactionClient` is a type-level `Omit`, and TypeScript allows extra
- * properties when assigning a variable, so a full `PrismaClient` type checks
- * here. Passing one would let the entries and the snapshot commit separately and
- * silently - worth a check to make unshippable.
+ * `BalanceWriteTx` is structural, and a full `PrismaClient` has every member it
+ * asks for, so a root client type checks here. Passing one would let the
+ * entries and the snapshot commit separately and silently - worth a check to
+ * make unshippable.
  *
  * **It checks `$connect`, not `$transaction`**, and that is not arbitrary.
  * Prisma 7's interactive-transaction client is a Proxy that still exposes
@@ -291,7 +294,7 @@ export class BalanceService {
  * `$connect` is the honest test: only a client that owns a connection can open
  * one.
  */
-function assertTransactionClient(tx: BalanceTx): void {
+function assertTransactionClient(tx: BalanceWriteTx): void {
   if ('$connect' in tx) {
     throw new Error(
       'balance: a root PrismaClient was passed. These methods must run inside ' +

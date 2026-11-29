@@ -1,17 +1,39 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsNotEmpty, IsString } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsIn, IsInt, Min } from 'class-validator';
 
 /**
- * Request body for `POST transactions/withdraw/{approve,reject}`.
+ * How an admin clears a withdrawal.
  *
- * STUB DTO - matches what the frontend already sends (`StatusWithdrawal` in
- * `transaction-withdrawal.type.ts`) so the shape is locked in; the handlers
- * behind it are placeholders pending the D17 balance-ledger decision. See
- * docs/dashboard-migration.md §2.3, rows 40-41.
+ * - `MANUAL`: the admin paid it outside the system and is recording that.
+ * - `API`: a provider pays it out. Not built yet, so it is refused (B7).
+ */
+export const WithdrawalApprovalMethod = {
+  API: 'API',
+  MANUAL: 'MANUAL',
+} as const;
+export type WithdrawalApprovalMethod =
+  (typeof WithdrawalApprovalMethod)[keyof typeof WithdrawalApprovalMethod];
+
+/**
+ * Request body for `POST transactions/withdraw/reject`, and the base of
+ * approve's.
+ *
+ * `withdrawalId` is the row's numeric `id`, as the listing returns it. The
+ * frontend sends it as a string (`String(record.id)`); both forms are
+ * accepted.
  */
 export class StatusWithdrawalDto {
-  @ApiProperty({ example: '42' })
-  @IsString()
-  @IsNotEmpty()
-  withdrawalId: string;
+  @ApiProperty({ example: 42 })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  withdrawalId: number;
+}
+
+/** Request body for `POST transactions/withdraw/approve`. */
+export class ApproveWithdrawalDto extends StatusWithdrawalDto {
+  @ApiProperty({ enum: WithdrawalApprovalMethod })
+  @IsIn(Object.values(WithdrawalApprovalMethod))
+  approvalMethod: WithdrawalApprovalMethod;
 }

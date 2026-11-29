@@ -1,3 +1,6 @@
+// The shared ledger writer, under another name: this app's own BalanceModule
+// (modules/balance) is the read side and keeps that name.
+import { BalanceModule as BalanceLedgerModule } from '@app/balance';
 import { ConfigurationModule, envFilePath } from '@app/configuration';
 import { LoggerModule } from '@app/logger';
 import { PrismaModule } from '@app/prisma';
@@ -110,6 +113,9 @@ import { SuperAdminModule } from '../super-admin';
     }),
     AuthModule,
     SuperAdminModule,
+    // BalanceService from @app/balance, the only writer of BalanceEntry and
+    // BalanceSnapshot. Global, so the top-up and withdrawal services inject it.
+    BalanceLedgerModule,
 
     // Feature modules, ported in the order listed in docs/dashboard-migration.md
     UserModule,

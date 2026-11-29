@@ -73,10 +73,11 @@ describe('@Roles() coverage', () => {
 
   it('finds the controllers it is meant to check', () => {
     // A guard on the guard: if discovery breaks, every check below passes
-    // vacuously. On 2026-11-30 the dashboard had 19 controllers and 59 routes;
-    // the floors sit below that so adding a route never trips them.
+    // vacuously. On 2026-11-30 the dashboard had 19 controllers and 63 routes
+    // (59 before the top-up and withdrawal writes); the floors sit below that
+    // so adding a route never trips them.
     expect(controllers.length).toBeGreaterThanOrEqual(19);
-    expect(routes.length).toBeGreaterThanOrEqual(55);
+    expect(routes.length).toBeGreaterThanOrEqual(60);
   });
 
   it('gives every non-public route a role list', () => {

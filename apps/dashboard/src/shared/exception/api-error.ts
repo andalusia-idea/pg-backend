@@ -23,6 +23,12 @@ export const ApiErrorCode = {
   INVALID_DECIMAL: 'INVALID_DECIMAL',
   INVALID_DATE: 'INVALID_DATE',
   DATE_RANGE_INVALID: 'DATE_RANGE_INVALID',
+  /** A transaction needs fee configuration an admin has not set up. */
+  FEE_NOT_CONFIGURED: 'FEE_NOT_CONFIGURED',
+  /** The holder's AVAILABLE balance does not cover the amount. */
+  INSUFFICIENT_BALANCE: 'INSUFFICIENT_BALANCE',
+  /** The feature exists in the contract but is not built yet. */
+  NOT_IMPLEMENTED: 'NOT_IMPLEMENTED',
   INTERNAL_ERROR: 'INTERNAL_ERROR',
 } as const;
 export type ApiErrorCode = (typeof ApiErrorCode)[keyof typeof ApiErrorCode];
@@ -116,6 +122,24 @@ export class ApiError {
       statusCode: HttpStatus.BAD_REQUEST,
       message,
       code: ApiErrorCode.BAD_REQUEST,
+      fields: fields ?? null,
+    });
+  }
+
+  /**
+   * A 422 that is not a field-shape problem: the request is well formed, but
+   * the state it meets refuses it - fees not configured, balance too low.
+   * `fields`, when given, names the input the frontend should mark.
+   */
+  static unprocessable(
+    message: string,
+    code: ApiErrorCode,
+    fields?: Record<string, string>,
+  ): ResponseException {
+    return this.response({
+      statusCode: HttpStatus.UNPROCESSABLE_ENTITY,
+      message,
+      code,
       fields: fields ?? null,
     });
   }
