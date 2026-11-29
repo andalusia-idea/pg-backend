@@ -6,6 +6,111 @@ Source of truth for "what to migrate" is the frontend's own API client layer at 
 
 ---
 
+## Update — 2026-11-30 backend (second change): top-ups and withdrawals write for real
+
+The next tasks of [new-task-backend.md](new-task-backend.md), B4–B7. Before this, top-up create, approve and reject and withdrawal create had no route at all, and withdrawal approve and reject were stubs. Now all six write rows and move balances, except withdrawal approval by `API`, which is refused. This settles D21. **B13 (file upload) is deferred to a future release, as decided:** `receiptImage` stays a free string.
+
+**What each route does now:**
+
+| Route | Roles | Effect |
+|---|---|---|
+| `POST transactions/topup` | `TOPUP_REQUESTER_ROLES`: MERCHANT | A PENDING top-up for the caller's own merchant, with its fee rows. No money moves |
+| `POST transactions/topup/approve` | `TRANSACTION_OPERATOR_ROLES` | PENDING → SUCCESS. Credits the merchant's AVAILABLE with `netNominal`, and the house's and agents' cuts (`TOPUP_APPROVED`) |
+| `POST transactions/topup/reject` | `TRANSACTION_OPERATOR_ROLES` | PENDING → CANCELLED. No money moves |
+| `POST transactions/withdraw` | `WITHDRAW_REQUESTER_ROLES`: MERCHANT, AGENT | A PENDING withdrawal for the caller. Reserves `netNominal` (the amount plus fees) from AVAILABLE into RESERVED, in the same transaction. Short of AVAILABLE: 422 `INSUFFICIENT_BALANCE`, and no row |
+| `POST transactions/withdraw/approve` | `TRANSACTION_OPERATOR_ROLES` | `MANUAL`: PENDING → SUCCESS. Consumes the reservation and credits the house's and agents' cuts (`PAYOUT_COMPLETED`). `API`: 422 `NOT_IMPLEMENTED` |
+| `POST transactions/withdraw/reject` | `TRANSACTION_OPERATOR_ROLES` | PENDING → CANCELLED. The reservation goes back to AVAILABLE, whole (`PAYOUT_FAILED`) |
+
+Every approve and reject:
+- **works from PENDING only.** Any other status is a 409, and an unknown id is a 404;
+- **happens once.** The status change is a conditional update, so a double click or a second admin gets a 409. The ledger's unique key is a second guard behind it;
+- **is recorded.** It writes a `TransactionAudit` row (`source: 'admin'`), the row's `updatedBy` is the admin, and so is `createdBy` on the balance entries. A manual approval also writes `additionalInfo: { approvalMethod: 'MANUAL' }`.
+
+A withdrawal with no reservation is refused with a 409 on approve and reject, rather than moving money that was never held. Such a row could only have been written before this flow existed.
+
+**The contract (D21, settled):**
+
+`POST transactions/withdraw`:
+```json
+{
+  "nominal": "50000.00",
+  "paymentMethodName": "TRANSFERBANK",
+  "bankCode": "014",
+  "accountNumber": "1234567890",
+  "accountHolderName": "PT Contoh"
+}
+```
+- `nominal`: a decimal string, like every money field (§4.1). It is what the holder receives; the fees go on top.
+- `paymentMethodName`: `TRANSFERBANK` or `USDT`. It is the name and values the listing already returns, and it replaces `withdrawMethod` (`BANK` becomes `TRANSFERBANK`).
+- `bankCode`: TRANSFERBANK only, and required there. It is the `name` that `common/div?div=BANK` returns, which is the bank code, not the `explain` display name. An unknown code, or an e-wallet code, is a 422.
+- `accountNumber`: TRANSFERBANK only, and required there. It must match `^\d{8,17}$`, the frontend's rule, now enforced on the server too.
+- `accountHolderName`: TRANSFERBANK only, optional.
+- USDT takes none of the three, and sending any of them is a 422.
+- `userId` is ignored, and dropped by the validation pipe. The holder is always the caller.
+
+The other bodies:
+- `POST transactions/topup`: `{ "nominal": "100000.00", "receiptImage"?: string }`. `userId` is ignored here too. `receiptImage` is an optional free label until B13; it is stored as sent, or as an empty string.
+- `POST transactions/withdraw/approve`: `{ "withdrawalId": 42, "approvalMethod": "MANUAL" }`. `approvalMethod` is now required.
+- `POST transactions/withdraw/reject`: `{ "withdrawalId": 42 }`. On both, `withdrawalId` is the numeric `id`, as a number or a numeric string, so the frontend's `String(record.id)` works unchanged.
+- `POST transactions/topup/{approve,reject}`: `{ "topupId": 42 }`, unchanged.
+
+Both creates answer 201 with the new row in `data`, in the listing's shape.
+
+**Fees:**
+- **Top-up:** the merchant's INTERNAL / TRANSFERBANK / TOPUP fee, taken out of `nominal`.
+- **A merchant's bank withdrawal:** its TRANSFERBANK / WITHDRAW fee, added on top. The provider is the one the merchant has that fee for, as `findProfileProvider` routes a merchant.
+- **An agent's withdrawal, and any USDT withdrawal:** no fee, and the provider is recorded as INTERNAL. The schema has nowhere to configure one: `MerchantFee` is per merchant, and there is no USDT payment method to hang a base fee on.
+- **No fee configured is a 422 `FEE_NOT_CONFIGURED`** naming the rail, never a silent zero. So is a rail configured for two providers.
+- **How it splits:** by the rule `apps/config`'s calculators use. Each cut is rounded half-up to the cent before the net is taken, so `netNominal` always equals `nominal` minus (top-up) or plus (withdrawal) the stored fee rows. The shareholders' rounding residual goes to the largest share, so the agent legs add up to the agent cut exactly.
+- **Setup a top-up needs, in any environment:** a super admin adds the INTERNAL / TRANSFERBANK / TOPUP base fee (Super Admin › Base Fees), then gives each merchant a fee on it (the merchant's provider tab). Neither exists in production yet. The dev seed has both, for merchant1 and merchant2.
+
+**For the frontend.** None of these calls worked before, so nothing that worked breaks:
+1. **Withdrawal create:**
+   - send `nominal` as a string;
+   - send `paymentMethodName` (`TRANSFERBANK` / `USDT`) instead of `withdrawMethod`;
+   - send `bankCode`, taken from the BANK dropdown's `name`. Today the dropdown's value is `explain`, sent as `bankName`;
+   - optionally, send `accountHolderName`.
+
+   Until then the 422 names `nominal` and `paymentMethodName`.
+2. **Top-up create:**
+   - send `nominal` as a string;
+   - stop sending `receiptImage: String(values.receiptImage)`. With the upload field commented out, that sends the literal `"undefined"`, which the backend stores as written.
+3. **Top-up actions:** show approve and reject on PENDING rows only. The SUCCESS row's reject and the FAILED row's approve now answer 409. A rejected top-up is CANCELLED, which already shows no buttons.
+4. **"Approve via API" on withdrawals:** disable it on every row until API approval exists, not only on USDT rows. It answers 422 today.
+5. **A rejection is CANCELLED, on both pages, not FAILED.** FAILED is kept for a payout a provider refuses.
+
+**Not done:**
+- **Withdrawal approval by `API`** means sending the payout through a provider. The dashboard has no client to the upstream integrations, which live in `apps/transaction`, and that app's payout callbacks only match `DisbursementTransaction`. It is now its own task, B31.
+- **B13, file upload:** deferred, as decided.
+- **D22's manual adjustment** remains the only way to correct a balance, and the only way out for a withdrawal row with no reservation.
+
+**Changed outside `apps/dashboard`:** `libs/balance`. `BalanceService.post()` and `reserve()` now take a structural `BalanceWriteTx` instead of `apps/transaction`'s client type. Both apps' generated clients satisfy it as generated, with no cast. The two generated client types cannot be assigned to each other, so typing against either one locked the other out. `BalanceTx` is unchanged for the existing callers.
+
+**Raised, not changed (ground rule §1):**
+- **`totalFeeCut` on every listing is too large.** `mapFeeDetails` sums every fee row, including the MERCHANT row, which holds the holder's own net rather than a fee. The frontend's tooltip says it is "nominal minus net nominal". It affects purchases, disbursements and settlement already, and now top-ups and withdrawals. The fix is one line: skip the MERCHANT row. It waits for a go-ahead.
+- **Deleting a merchant fee or shareholder doesn't clear `apps/config`'s Redis fee cache.** In `config-merchant.service.ts`, the `D` branch `continue`s past the cache delete. A delete-only batch leaves the fee or shareholder in use for purchases and disbursements until the cache expires. Logged in B30. The dashboard's own fee reads go to the database and are unaffected.
+
+**Verified:**
+- `tsc` is clean on `apps/dashboard`, and ESLint and Prettier are clean on every changed file.
+- `apps/transaction` and `apps/settlement` show the same type errors with and without this change: `@nestjs/schedule` is not installed locally, and `motionpay-qris.manual.controller.ts:108` has its own error.
+- New specs, 47 tests:
+  - `fee-split` (13);
+  - `balance-movement` (7), each movement also run through the real `BalanceService.post()` validation;
+  - `topup.service` (7);
+  - `withdraw.service` (11);
+  - `request-dto` (8), through the app's real validation pipe, including the frontend's current withdrawal body;
+  - `transaction-wiring` (1), which compiles the two modules as the app wires them.
+- The dashboard has 8 suites and 68 tests; with `libs/balance` and the disbursement specs, 11 suites and 99 tests, all passing.
+- **Not run against a database.** No UAT spec was added: `merchant-onboard.spec.ts` asserts merchant4 has no fee rows, so the fee setup a top-up needs would collide with it. To check on the local stack, in order:
+  1. As the super admin, add the INTERNAL / TRANSFERBANK / TOPUP base fee, and a merchant fee on it for one merchant.
+  2. As that merchant, `POST transactions/topup` with `{"nominal":"100000"}`. Expect PENDING, and `GET balance/merchant/:id` unchanged.
+  3. As an admin, approve it. AVAILABLE rises by its `netNominal`. Approving again is a 409.
+  4. As the merchant, create a TRANSFERBANK withdrawal. AVAILABLE falls and RESERVED rises, both by its `netNominal`.
+  5. Reject it: both buckets return. Create another and approve it `MANUAL`: RESERVED returns, and INTERNAL rises by the internal fee.
+  6. A withdrawal for more than AVAILABLE is a 422, and no row appears in the list.
+
+---
+
 ## Update — 2026-11-30 backend: every route has a role list, and every read is scoped to the caller
 
 A backend change in `apps/dashboard`, the first three tasks of [new-task-backend.md](new-task-backend.md) (B1–B3). It settles D3 and D29. Each role list was checked against what the frontend calls for each role, at frontend `9d15eaf`: **the frontend needs no change.**
@@ -763,14 +868,14 @@ Two more columns since the last pass: **Issue & Responsible** (populated only wh
 | 28 | GET | `balance/agent/:agentId` | `balance` | `getBalanceAgentById` | `SUPER_ADMIN` (agent detail balance widget) | ✅ **Fully aligned 2026-11-05** — holder-type bug fixed (`b93f9b8`); agent detail/list views show all three buckets, keyed on `agentId` (commit `f01cb07`) | See D22 | — |
 | 29 | GET | `transactions/purchase` | `purchase` | `getTransactionPurchase` | `SUPER_ADMIN`, `AGENT`, `MERCHANT` | ✅ **Updated 2026-11-02** — canonical Prisma reference fields exposed; `reconciliationAt` removed | Frontend types, table, and CSV aligned in `b3f7efc`; see D19 | — |
 | 30 | GET | `transactions/topup` | `topup` | `getTransactionTopUp` | `SUPER_ADMIN`, `AGENT`, `MERCHANT` | ✅ **Updated 2026-11-02** — only `systemReference`; no `metadata` or `reconciliationAt` | Frontend types/table/CSV aligned; D18/D19 complete | — |
-| 31 | POST | `transactions/topup` | `topup` | `createTransactionTopUp` | `SUPER_ADMIN`, `AGENT`, `MERCHANT` | 🚧 Not ported (fee-calc dependency) | **Backend.** Blocked on porting config's fee-calculation services (currently ~95%-duplicated across four legacy services) — see §7 | POST `transactions/topup`. Frontend sends `CreateTopUp = { userId: number, receiptImage: string, nominal: number }`. Requirement: split `nominal` into merchant/agent/provider/internal cuts via the fee calculator, write the pending top-up row |
-| 32 | POST | `transactions/topup/approve` | `topup` | `approveTransactionTopUp` | `SUPER_ADMIN`, `AGENT`, `MERCHANT` | 🚧 Not ported (implementation pending, D17 fixed 2026-10-12) | **Backend.** D17's balance-ledger defects are fixed and proven live in disbursement/purchase (see D22) — no decision left to make here, just the implementation: call `@app/balance`'s `post()` for the credit legs, following `disbursement-common.service.ts`'s pattern | POST `transactions/topup/approve`. Frontend sends `StatusTopUp = { topupId: number }`. Requirement: mark approved, post the credit legs via `BalanceService.post()` (`BalanceReasonEnum.TOPUP_APPROVED`, `BalanceSourceTypeEnum.TOPUP`) inside the same transaction as the status update |
-| 33 | POST | `transactions/topup/reject` | `topup` | `rejectTransactionTopUp` — see D1, fixed 2026-08-26 | `SUPER_ADMIN`, `AGENT`, `MERCHANT` | 🚧 Not ported (backend only, now — see note below) | **Backend.** Implementation-only now, same as row 32 — D17 is fixed, nothing left pending a decision. The frontend's D1 bug (posting to `/approve` instead of `/reject`) is fixed — commit `2df39fa`, confirmed by re-reading `transaction-top-up.api.ts`, which now posts to `transactions/topup/reject` correctly. Once the backend ships `/reject`, this call will work with no further frontend change needed | POST `transactions/topup/reject`. Frontend sends `StatusTopUp = { topupId: number }`. Requirement: flip status to rejected only — no ledger write, unlike approve |
+| 31 | POST | `transactions/topup` | `topup` | `createTransactionTopUp` | `SUPER_ADMIN`, `AGENT`, `MERCHANT` | ✅ **Built 2026-11-30** (B4). MERCHANT only (`TOPUP_REQUESTER_ROLES`) | **Frontend:** send `nominal` as a string, and stop sending `receiptImage: "undefined"`. See the 2026-11-30 (second change) block | POST `transactions/topup`. Body `{ nominal: string, receiptImage?: string }`; `userId` is ignored. Writes a PENDING top-up for the caller's own merchant, with its fee rows. The fee is the merchant's INTERNAL / TRANSFERBANK / TOPUP fee, deducted from `nominal`; none configured is a 422 `FEE_NOT_CONFIGURED`. No money moves |
+| 32 | POST | `transactions/topup/approve` | `topup` | `approveTransactionTopUp` | `SUPER_ADMIN`, `AGENT`, `MERCHANT` | ✅ **Built 2026-11-30** (B5). `TRANSACTION_OPERATOR_ROLES` | **Frontend:** show it on PENDING rows only; the FAILED row's approve answers 409 | POST `transactions/topup/approve`. Body `StatusTopUp = { topupId: number }`. PENDING → SUCCESS and a `TOPUP_APPROVED` movement in one transaction: the merchant's AVAILABLE gains `netNominal`, INTERNAL and the agents their cuts. Not PENDING is a 409, an unknown id a 404 |
+| 33 | POST | `transactions/topup/reject` | `topup` | `rejectTransactionTopUp`, see D1, fixed 2026-08-26 | `SUPER_ADMIN`, `AGENT`, `MERCHANT` | ✅ **Built 2026-11-30** (B5). `TRANSACTION_OPERATOR_ROLES` | **Frontend:** show it on PENDING rows only; the SUCCESS row's reject answers 409. D1's URL fix means the call itself needs no change | POST `transactions/topup/reject`. Body `StatusTopUp = { topupId: number }`. PENDING → CANCELLED, with no ledger write: a top-up moves no money until it is approved |
 | 34 | GET | `transactions/withdraw` | `withdraw` | `getTransactionWithdrawal` | `SUPER_ADMIN`, `AGENT`, `MERCHANT` | ✅ **Updated 2026-11-02** — canonical references and nullable destination fields are exposed; `reconciliationAt` removed | Read-side DTO/table and USDT guard use backend names; create/approve/reject behavior remains open under D21 | — |
-| 35 | POST | `transactions/withdraw` | `withdraw` | `createTransactionWithdrawal` | `SUPER_ADMIN`, `AGENT`, `MERCHANT` | 🚧 Not ported (fee-calc dependency; D17's balance-ledger half fixed 2026-10-12); **request shape changed 2026-09-11, see D21** | **Backend.** Fee-calculation porting is still the real blocker; the balance-ledger half (D17) now has a proven, live reference implementation in disbursement's `reserve()` flow to copy. The shape below is stale — see D21 | POST `transactions/withdraw`. Frontend now sends `CreateWithdrawal = { userId: number, nominal: number, withdrawMethod: "BANK" \| "USDT", bankName?: string, accountNumber?: string }` — `bankName`/`accountNumber` required for `BANK`, both omitted for `USDT` (was `{ userId, nominal }` as of the 2026-08-25 pass; see D21). Requirement: insufficient-balance check via `BalanceService.reserve()` (lock-and-check in one statement, per D17/D22's now-shipped pattern), then write the pending withdrawal row with whatever columns D21 settles on |
+| 35 | POST | `transactions/withdraw` | `withdraw` | `createTransactionWithdrawal` | `SUPER_ADMIN`, `AGENT`, `MERCHANT` | ✅ **Built 2026-11-30** (B6), contract settled (D21). MERCHANT and AGENT (`WITHDRAW_REQUESTER_ROLES`) | **Frontend:** send the D21 body: `nominal` as a string, `paymentMethodName` instead of `withdrawMethod`, `bankCode` from the BANK dropdown's `name` instead of `bankName` | POST `transactions/withdraw`. Body `{ nominal: string, paymentMethodName: "TRANSFERBANK" \| "USDT", bankCode?, accountNumber?, accountHolderName? }`; the bank fields are TRANSFERBANK only, `bankCode` and `accountNumber` (`^\d{8,17}$`) required there. Writes a PENDING withdrawal for the caller and reserves `netNominal` (amount plus fees) with `BalanceService.reserve()` in the same transaction; short of AVAILABLE is a 422 and no row. A merchant's bank withdrawal pays its TRANSFERBANK / WITHDRAW fee; an agent's, or a USDT one, pays none |
 | 36 | GET | `transactions/disbursement` | `disbursement` | `getTransactionDisbursement` | `SUPER_ADMIN`, `AGENT`, `MERCHANT` | ✅ **Updated 2026-11-02** — D23 destination fields and canonical references are exposed; `reconciliationAt` removed | Frontend type/table/CSV aligned; D19 and D23 complete | — |
-| 40 | POST | `transactions/withdraw/approve` | *(none)* | `approveTransactionWithdrawal` | `SUPER_ADMIN`, `AGENT`, `MERCHANT` | 🟡 **Stubbed 2026-08-26**; **request body grew a field 2026-09-11, see note below and D21** | **Backend.** Route/DTO/response shape are real; the handler is still a no-op, but D17 no longer blocks it — `disbursement-common.service.ts`'s reserve/complete/fail methods are a working reference to copy. The DTO (`StatusWithdrawalDto`) doesn't yet declare the new `approvalMethod` field — harmless today (`whitelist: true` without `forbidNonWhitelisted` drops unknown properties rather than rejecting the request), but the field needs adding before real logic lands, since `API` vs `MANUAL` changes what that logic has to do | POST `transactions/withdraw/approve`. Frontend now sends `StatusWithdrawal = { withdrawalId: string, approvalMethod?: "API" \| "MANUAL" }` (was `{ withdrawalId }` alone as of 2026-08-25; see D21) — `withdrawalId` is still typed `string` here vs. `topupId: number` on the topup side (row 32), worth reconciling. Requirement: for `API`, reserve-then-complete via `BalanceService` exactly like disbursement now does (fixed 2026-10-12, including sourcing the merchant id from the row in hand rather than an echoed value); for `MANUAL`, just record that the admin transferred the funds themselves and mark it done |
-| 41 | POST | `transactions/withdraw/reject` | *(none)* | `rejectTransactionWithdrawal` | `SUPER_ADMIN`, `AGENT`, `MERCHANT` | 🟡 **Stubbed 2026-08-26** — request body unchanged by the 2026-09-11 withdraw-flow update, only approve (row 40) gained a field | **Backend.** Same as row 40 | POST `transactions/withdraw/reject`. Body: `StatusWithdrawal = { withdrawalId: string }`. Requirement: flip status only, no ledger write — same shape as topup reject (row 33) |
+| 40 | POST | `transactions/withdraw/approve` | *(none)* | `approveTransactionWithdrawal` | `SUPER_ADMIN`, `AGENT`, `MERCHANT` | ✅ **Built 2026-11-30 for `MANUAL`** (B7). `API` is refused (422 `NOT_IMPLEMENTED`), now B31 | **Frontend:** disable "Approve via API" on every row until B31 | POST `transactions/withdraw/approve`. Body `{ withdrawalId: number (a numeric string is accepted), approvalMethod: "API" \| "MANUAL" }`, `approvalMethod` required. `MANUAL`: PENDING → SUCCESS and `PAYOUT_COMPLETED`, which consumes the reservation and credits INTERNAL and the agents their cuts. Not PENDING is a 409; no reservation on the row is a 409 too |
+| 41 | POST | `transactions/withdraw/reject` | *(none)* | `rejectTransactionWithdrawal` | `SUPER_ADMIN`, `AGENT`, `MERCHANT` | ✅ **Built 2026-11-30** (B7). `TRANSACTION_OPERATOR_ROLES` | Nothing; the call works as it is | POST `transactions/withdraw/reject`. Body `{ withdrawalId }`. PENDING → CANCELLED and `PAYOUT_FAILED`, which returns the reservation to AVAILABLE. Not status only, as this row once said: B6 reserves on create, so a rejection has to give it back |
 | 42 | POST | `transactions/purchase/resend-callback` | *(none)* | `resendPurchaseCallback` | `SUPER_ADMIN`, `AGENT`, `MERCHANT` | 🟡 **Stubbed 2026-08-26** | **Backend.** Route/DTO/response shape are real; the handler is a no-op pending the provider-integration work | POST `transactions/purchase/resend-callback`. Body: `PurchaseCallbackAction = { purchaseId: string }`. Requirement: re-fire the provider webhook callback for that purchase — needs the provider-integration layer this dashboard doesn't otherwise touch |
 | 43 | POST | `transactions/purchase/refresh-status` | *(none)* | `refreshPurchaseStatus` | `SUPER_ADMIN`, `AGENT`, `MERCHANT` | 🟡 **Stubbed 2026-08-26** | **Backend.** Same as row 42 | POST `transactions/purchase/refresh-status`. Body: `{ purchaseId: string }`. Requirement: re-poll the provider for this purchase's current status and update the row |
 | 44 | POST | `transactions/purchase/notify-merchant` | *(none)* | `notifyPurchaseMerchant` | `SUPER_ADMIN`, `AGENT`, `MERCHANT` | 🟡 **Stubbed 2026-08-26** | **Backend.** Same as row 42 | POST `transactions/purchase/notify-merchant`. Body: `{ purchaseId: string }`. Requirement: re-send this purchase's webhook to the merchant's registered `payinUrl` (see rows 16/39 for where that URL comes from) |
@@ -779,6 +884,8 @@ Two more columns since the last pass: **Issue & Responsible** (populated only wh
 | 47 | POST | `transactions/disbursement/notify-merchant` | *(none)* | `notifyDisbursementMerchant` | `SUPER_ADMIN`, `AGENT`, `MERCHANT` | 🟡 **Stubbed 2026-08-26** | **Backend.** Same as row 45 | POST `transactions/disbursement/notify-merchant`. Body: `{ disbursementId: string }`. Requirement: re-send this disbursement's webhook to the merchant's registered `payoutUrl` |
 
 > **Rows 40–47, stubbed 2026-08-26.** All eight now have a real controller method, request DTO (with class-validator rules matching the frontend's existing types exactly), and response envelope in `apps/dashboard` — `WithdrawController`/`WithdrawService`, `PurchaseController`/`PurchaseService`, `DisbursementController`/`DisbursementService`. Each service method is a deliberate no-op (`void dto; return Promise.resolve();`, commented `TODO(backend)`): the controller returns `ResponseDto` with `UPDATED` (40/41, a real status transition once implemented) or `SUCCESS` (42–47, a triggered action) so the frontend can wire up its success/error handling against a real shape, but nothing is written to the database and no provider is called yet. Rows 40/41 (withdraw approve/reject) are confirmed wired to real, distinct buttons in `src/pages/transaction/withdrawal/index.tsx` (`useApproveWithdrawal`/`useRejectWithdrawal`) — clicking them now gets a success response instead of a 404, but the withdrawal's status won't actually change until that stub is replaced with real logic following the now-proven `@app/balance` pattern (D17 is fixed as of 2026-10-12; what's left here is implementation, not a blocked decision — see D22). Same caveat for the purchase/disbursement resend-callback / refresh-status / notify-merchant trio and their pages. Verified: `npm run build:dashboard` succeeds and `eslint` is clean on all five touched modules; every other endpoint in this doc is untouched.
+>
+> **Rows 31–33, 35, 40, 41, 2026-11-30: built.** Top-up create, approve and reject and withdrawal create and reject now write rows and move balances, and withdrawal approve works for `MANUAL`. The two callouts above describe how they stood before. D21 is settled. See the 2026-11-30 (second change) block at the top for the contract, the fee rules and the frontend changes.
 >
 > **Rows 34, 35, 40 — withdraw also grew a bank/USDT split and a manual-approval mode on the frontend, 2026-09-11 — see D21.** None of it is live yet: row 34 keeps returning exactly what it always has (the new fields are simply absent — same silent-omission shape as D19, not a new failure mode), row 35 was never implemented so there's nothing to break, and row 40's stub ignores its body regardless of which fields are in it. Full detail, including the one open schema question, is in D21 (§5) rather than repeated here.
 
@@ -830,6 +937,8 @@ Section 7's progress checklist below still says "35 of 38 ported" — that line 
 **Update (2026-08-28, later same day): row 53 done.** Commit `9d749a8` adds the IP whitelist card and its caller — see the "Update" note appended to the row 53 callout in §2.1 for what was verified and the one gap it turned up (generic validation-error messages hid which entry was malformed, dashboard-wide, not just here — fixed the same day, commit `b7578bf`, see the same callout). Nothing in this doc's scope remains without at least a route to hit; what's left open is D17/D3 (§5) and the 🟡-stubbed handlers (rows 40–48), none of which are new to this pass.
 
 **Update (2026-09-13): re-audited backend, frontend, and this doc against each other end to end.** Every route in `apps/dashboard` was re-listed from the controllers directly (`grep` across every `*.controller.ts`) and matches this inventory exactly — no backend route exists that isn't already a row here, and nothing already-ported regressed. One new gap found, **D21** (§5): the frontend's `39fd47b` ("feat: change withdraw flow, add bank transfer and usdt withdraw. new withdraw approval for admin") added a `withdrawMethod`/`bankName`/`accountNumber` split to the withdraw-create request and response (rows 34, 35) and an `approvalMethod` to the approve request (row 40), none of which the schema or the stub DTO has caught up to yet. Not urgent — rows 35/40 are still gated on D17 regardless — but tracked now rather than found again the next time someone reads this doc against the code. No other new frontend-called endpoint exists beyond the 53 already tracked; confirmed by re-listing `src/api/*.api.ts` and diffing against the previous pass's list.
+
+**Update (2026-11-30): the write path is built.** Rows 31, 32, 33 and 35 are ported, and rows 40 and 41 are real handlers, not stubs. In the table above, "not yet ported" is now 0, and "stubbed" is 7 (rows 42–48). Row 40 refuses `API` approval until B31. See the 2026-11-30 (second change) block.
 
 ### 2.7 Backend-first: super-admin routes (added 2026-11-05 → 2026-11-09)
 
@@ -1027,8 +1136,9 @@ Unchanged from legacy — the frontend's `ResponseDto<T>` in `global.type.ts` al
 
 ## 5. Decisions
 
-Thirty-six entries (D1–D36), each a real defect or ambiguity found while reading the legacy code — or, from D24 on, a change the backend has made that reaches your side, or, from D36, a new contract the frontend is asking you to build. Most are settled; the seven in the table below are still open. D3 (authorization) and D29 (registration) were settled on 2026-11-30, by the change described in that day's update block. D28, D30, D31, D33 and D35 are frontend defects found during the frontend-side comparisons, and none needs a backend change. D34 had a backend half and a frontend half. Their status:
+Thirty-six entries (D1–D36), each a real defect or ambiguity found while reading the legacy code — or, from D24 on, a change the backend has made that reaches your side, or, from D36, a new contract the frontend is asking you to build. Most are settled; the six in the table below are still open. D3 (authorization) and D29 (registration) were settled on 2026-11-30, by the change described in that day's first update block, and D21 (withdrawal writes) by its second. D28, D30, D31, D33 and D35 are frontend defects found during the frontend-side comparisons, and none needs a backend change. D34 had a backend half and a frontend half. Their status:
 
+- **D21** is settled (2026-11-30). The withdrawal contract is decided and create, approve and reject are built. `API` approval is refused until B31.
 - **D28** was fixed on the frontend on 2026-11-10.
 - **D29** is settled. The frontend half (`bankCode`, the password, and the ADMIN/SUPER_ADMIN registrar change) landed by 2026-11-24. The backend half landed 2026-11-30: `MERCHANT_REGISTRAR_ROLES` is `[SUPER_ADMIN, ADMIN]`, with AGENT removed, and `registerMerchant` no longer writes a registrar shareholder row.
 - **D30** was fixed in `b77c1af`.
@@ -1049,19 +1159,18 @@ Thirty-six entries (D1–D36), each a real defect or ambiguity found while readi
 |---|---|---|---|
 | **D34** | Settlement doesn't honour a method's own policy while the merchant's `'*'` policy is `INSTANT`/`FIXED_DELAY`/`SCHEDULED` (build-order 10b), and it settles purchase methods only | **You:** fix the wildcard claim, either by skipping methods with their own policy or by fanning every mode out per method, and decide whether the policy POST should refuse non-purchase methods. **Frontend:** done (`d35773d`) — the tab warns, offers purchase methods only, and the `INSTANT` hint is fixed; remove the warning once your fix lands | A `'*'` `INSTANT` merchant with a `QRIS` delay is paid for QRIS within ten minutes: the early payout the design exists to prevent. Latent, because no merchant with that shape has purchases yet |
 | **D35** | The Super Admin screens can bring a partner live in production since `1b0b039`/`4b60f52`, and the retire-order and future-dated-overlap follow-ups are fixed (`72b523f`, `f91ce2c`). Two small items remain (2026-11-29): the provider list lacks `SBI`/`NOBU`, and the overlap banner counts overlaps that have already ended | **Frontend.** Add both names to `ACTIVATABLE_PROVIDER_NAMES`, marked as not yet integrated; drop overlaps whose end has passed. **You, optional:** a provider-list endpoint; refuse retire while in-force windows remain (2026-11-23 block) | Neither new provider can be activated from the screen. After a clash is fixed by closing one window, the banner keeps saying the method can't settle |
-| **D22** | Snapshot balance reads, the agent holder-filter fix, frontend three-bucket support, and the admin profit view are all done; only the manual-adjustment write feature remains | **You** — build the `BalanceAdjustment` endpoint (mandatory reason, visible audit history, `BigInt` id serialized as a string) when ready | Admins can see profit and all three buckets everywhere now; manual balance correction still has no write path at all. `2427cc7` (2026-11-18) shows the cost: before it, a payout that failed at create stranded its money in RESERVED, with nothing able to move it back. `f9a5a88` (2026-11-20) adds the mirror case: a payout the provider can't confirm now rightly keeps its reservation, but if no terminal callback ever arrives, nothing can release it either |
+| **D22** | Snapshot balance reads, the agent holder-filter fix, frontend three-bucket support, and the admin profit view are all done. Since 2026-11-30 the dashboard also posts top-up and withdrawal movements through `@app/balance`. Only the manual-adjustment write feature remains | **You** — build the `BalanceAdjustment` endpoint (mandatory reason, visible audit history, `BigInt` id serialized as a string) when ready | Admins can see profit and all three buckets everywhere now; manual balance correction still has no write path at all. `2427cc7` (2026-11-18) shows the cost: before it, a payout that failed at create stranded its money in RESERVED, with nothing able to move it back. `f9a5a88` (2026-11-20) adds the mirror case: a payout the provider can't confirm now rightly keeps its reservation, but if no terminal callback ever arrives, nothing can release it either |
 | **D36** | Self-service change-password and edit-profile don't exist on the backend. The frontend already calls both, against its own mock | **You** — build `POST user/change-password` and `PATCH user/profile`; shapes are in §2.9 and D36, with the 2026-11-29 corrections (422 not 401, an email check that excludes the caller, min 16 for SUPER_ADMIN). **Frontend:** gate the forms until these exist | My Profile's edit-profile and change-password UI work in dev only, against the mock. Against the real backend, every save answers 404 |
 | **D10** | ~~`prisma migrate` unusable repo-wide~~ — **fixed**; one item remains | **You** | Decide how to baseline: the dev DB has tables (from `db push`) but no migration history |
 | **D8** | `GET permissions` serves two opposite needs from one URL | **You** + frontend dev | Every signed-in user gets the full admin menu client-side. UI-only, not a data breach |
-| **D21** | Withdrawal read fields now align; create/approve/reject dashboard behavior and approval-mode semantics remain unfinished | **Backend/product** — settle request contract and implement routes; frontend — wait for that contract | The listing can display backend fields, but dashboard writes remain absent or stubs |
 
-> **D17, D18, D19, D23, D24, and D15 are settled.** D22's read side (both backend and frontend) and admin profit view are done; only its manual-adjustment write feature remains open. D21 remains open for withdrawal write behavior and approval semantics. D32 and its frontend half D33 are both settled. D34's frontend half is done; its backend half is open. D25 is settled (2026-11-20). D35's go-live gaps and both 2026-11-23 follow-ups are fixed; two small frontend items keep it open (2026-11-29). D3 and D29 are settled (2026-11-30). D36 (new, 2026-11-24) needs two new backend routes, with three contract corrections (2026-11-29).
+> **D17, D18, D19, D23, D24, and D15 are settled.** D22's read side (both backend and frontend) and admin profit view are done; only its manual-adjustment write feature remains open. D21 is settled (2026-11-30): withdrawal writes are built, with `API` approval left to B31. D32 and its frontend half D33 are both settled. D34's frontend half is done; its backend half is open. D25 is settled (2026-11-20). D35's go-live gaps and both 2026-11-23 follow-ups are fixed; two small frontend items keep it open (2026-11-29). D3 and D29 are settled (2026-11-30). D36 (new, 2026-11-24) needs two new backend routes, with three contract corrections (2026-11-29).
 
 ### Settled — no action needed
 
 | # | What | Outcome |
 |---|---|---|
-| D1 | Frontend's "reject" button posted to `/approve` | **Frontend fixed 2026-08-26** (commit `2df39fa`) — `rejectTransactionTopUp()` now posts to `transactions/topup/reject`, confirmed still correct as of this 2026-10-01 pass. Backend side folded into D22: `transactions/topup/approve` and `/reject` are still both un-ported in `apps/dashboard` (row 33), so nothing calls the fixed frontend code yet — but the frontend bug itself is gone and needs no further action |
+| D1 | Frontend's "reject" button posted to `/approve` | **Fixed on both sides.** The frontend fixed the URL on 2026-08-26 (`2df39fa`), and the backend built `transactions/topup/approve` and `/reject` on 2026-11-30 (B5). Reject sets CANCELLED and moves no money; approve credits the merchant |
 | D2 | `agent-detail/dropdown` was public | Fixed — auth required |
 | D18 | Transaction v2 removed the internal balance provider and top-up metadata fields | **Resolved 2026-10-27** — frontend removed the provider filter and top-up metadata UI |
 | D19 | Transaction v2 reference fields were missing from dashboard response DTOs | **Resolved by backend `050ee0b` and frontend `b3f7efc`** — transaction/settlement types, tables, and exports use the schema names |
@@ -1088,12 +1197,15 @@ Thirty-six entries (D1–D36), each a real defect or ambiguity found while readi
 | D32 | `MerchantSettlementPolicy` had no controller — the only writer was `registerMerchant`, so a merchant's settlement terms were fixed at registration and `INSTANT` / `FIXED_DELAY` / `SCHEDULED` were unreachable in production | **New surface, and your policy page can leave its mock.** `POST` / `GET /merchant/:merchantId/settlement-policy`, in the config-merchant module rather than super-admin. A new `effectiveFrom` supersedes the terms before it; the same one corrects that row. See the write-up |
 | D33 | The frontend's settlement-policy tab predated D32's contract: one object instead of an array, no `businessDaysOnly` or `effectiveFrom`, no correct-in-place, and the tab was shown to `MERCHANT` | **Fixed on the frontend 2026-11-16** (`1a2bf47`). The POST now sends an array with both required fields, a "Correct" action resends the GET's exact `effectiveFrom` to edit a row in place, the listing splits Current/Upcoming/History and reads `releases`/`deletedAt`, the whole tab is hidden for any role but `adminSuper`, and the mock enforces the same contract. See the write-up |
 | D25 | `POST /super-admin/base-fee` silently dropped `isActive` and accepted unusable triples; `BaseFee` gets no migration | **Fixed on the backend 2026-11-06/09; caller side settled 2026-11-20** (`e8fc4da`). The Super Admin > Base Fees screen sends `isActive` as a JSON boolean and shows the new 422s. Since `4b60f52` it can also add a base fee (D35 #2). See the write-up |
+| D21 | The frontend's withdrawal create/approve flow (bank or USDT, API or manual approval) had no backend contract, and the routes were missing or stubs | **Settled 2026-11-30.** The create body is `{ nominal, paymentMethodName: TRANSFERBANK \| USDT, bankCode?, accountNumber?, accountHolderName? }`, in the listing's own names. Create reserves the amount plus fees; `MANUAL` approval completes it; reject releases it. `API` approval is refused until B31. The frontend switches to the new body. See the write-up and the 2026-11-30 (second change) block |
 | D3 | Authorization was authentication only: most routes carried no enforced role, and no read was limited to the caller's own data | **Fixed 2026-11-30.** Every dashboard route carries a `@Roles()` list from `auth.constant.ts` (D9), guarded by `auth/roles-coverage.spec.ts`. `CallerScopeService` limits every read: a MERCHANT to itself, an AGENT to itself and its merchants, with a 403 for anyone else's id. `@CheckPolicies()` stays decoration. See the write-up and the 2026-11-30 block |
 | D29 | Dashboard registration hardcoded a shared password, `createAgent` sent the bank name as `bankCode`, and only AGENT could register a merchant | **Fixed on both sides.** The frontend parts landed by 2026-11-24. On 2026-11-30 `MERCHANT_REGISTRAR_ROLES` became `[SUPER_ADMIN, ADMIN]`: an agent now gets a 403, and `registerMerchant` no longer writes a 0% registrar shareholder. See the write-up |
 
 ---
 
 ### D1 — Frontend `rejectTransactionTopUp` posted to `/approve` → **fixed on the frontend; backend implements both**
+
+> **2026-11-30: the backend half is done.** `POST transactions/topup/approve` and `/reject` exist (B5). Approve credits the merchant; reject sets CANCELLED and moves no money. Both work from PENDING only, so the top-up page's reject on a SUCCESS row and approve on a FAILED row now answer 409; the frontend should show both buttons on PENDING rows only.
 
 `transaction-top-up.api.ts` originally read:
 
@@ -1205,7 +1317,9 @@ Every list below is a constant in `apps/dashboard/src/auth/auth.constant.ts`, na
 | `GET common/div` | `DASHBOARD_ROLES` | all four | — |
 | `GET balance/aggregate/internal`, `/merchant`, `/agent` | `BALANCE_AGGREGATE_ROLES` | SUPER_ADMIN, ADMIN | — |
 | `GET transactions/purchase`, `/topup`, `/disbursement`, `/withdraw` | `DASHBOARD_ROLES` | all four | yes; withdrawals key on the holder's `userId`, so an AGENT also sees its own |
-| `POST transactions/*/resend-callback`, `/refresh-status`, `/notify-merchant`, `transactions/withdraw/approve`, `/reject` | `TRANSACTION_OPERATOR_ROLES` | SUPER_ADMIN, ADMIN | — |
+| `POST transactions/topup` | `TOPUP_REQUESTER_ROLES` | MERCHANT | the caller's own merchant; the service refuses an admin |
+| `POST transactions/withdraw` | `WITHDRAW_REQUESTER_ROLES` | MERCHANT, AGENT | the caller's own balance; the service refuses an admin |
+| `POST transactions/*/resend-callback`, `/refresh-status`, `/notify-merchant`, `transactions/topup/approve`, `/reject`, `transactions/withdraw/approve`, `/reject` | `TRANSACTION_OPERATOR_ROLES` | SUPER_ADMIN, ADMIN | — |
 | `settlement/*` | `TRANSACTION_OPERATOR_ROLES` (class) | SUPER_ADMIN, ADMIN | — |
 | `super-admin/*` | `ROLE.SUPER_ADMIN` (class) | SUPER_ADMIN | — |
 | `POST user/change-password`, `PATCH user/profile` (rows 65-66, not built) | `DASHBOARD_ROLES`, when built | all four | own account only |
@@ -1529,7 +1643,18 @@ The two `orderBy: { code: 'asc' }` clauses became `[{ providerName }, { paymentM
 
 ---
 
-### D21 — Withdrawal listing is aligned; dashboard write behavior and approval semantics remain open
+### D21 — Withdrawal listing is aligned; dashboard write behavior and approval semantics remain open → **settled 2026-11-30: contract decided, create, approve and reject built**
+
+> **Settled 2026-11-30 (B6, B7).** The questions below are answered as follows:
+> - **`withdrawMethod` vs `paymentMethodName`:** the request uses `paymentMethodName`, `TRANSFERBANK` or `USDT`. Those are the name and values the listing already returns and the frontend already compares against, so a request and the row it creates use one name.
+> - **`bankName` vs `bankCode`:** the request sends `bankCode`, the `name` from `common/div?div=BANK`. A display name changes when a bank is renamed; the code is what the row stores.
+> - **`accountHolderName`:** optional, and recorded as sent. Nothing checks it against the bank.
+> - **`approvalMethod`:** required. `MANUAL` settles the reservation. `API` is refused (422 `NOT_IMPLEMENTED`) until B31 builds provider payouts for withdrawals.
+> - **The ids:** `withdrawalId` is the numeric `id`, accepted as a number or a numeric string.
+> - **Rejection:** releases the reservation, since create now reserves. It is not status only, as row 41 once said.
+> - **The fee direction, from §7:** added on top, as for a disbursement. `netNominal` is `nominal` plus fees, and that is what is reserved.
+>
+> The full contract and the frontend changes are in the 2026-11-30 (second change) block. What follows is the history.
 
 > **Current status, 2026-11-02.** The read-side mismatch described below is resolved: frontend commit `b3f7efc` reads `paymentMethodName`, `accountHolderName`, `accountNumber`, and `bankCode`, and disables API approval for `paymentMethodName === USDT`. The dashboard still has no create-withdraw route; approve/reject remain stubs, and `StatusWithdrawalDto` does not implement `approvalMethod`. The historical “Approve via API never disables” symptom is fixed on the listing. Do not treat the create request shape or approval mode as a working backend contract yet.
 
@@ -1581,6 +1706,12 @@ Found 2026-09-13 auditing this doc against the frontend. Opposite direction from
 ---
 
 ### D22 — Dashboard snapshot reads shipped on both sides; only the manual-adjustment write feature remains open
+
+> **Update, 2026-11-30: the dashboard writes to the ledger now, for top-ups and withdrawals (B4–B7).** It posts through `@app/balance`'s `BalanceService`, the one writer, rather than a copy:
+> - a top-up approval: `TOPUP_APPROVED`;
+> - a withdrawal: `PAYOUT_RESERVED` on create, then `PAYOUT_COMPLETED` on a manual approval or `PAYOUT_FAILED` on a rejection.
+>
+> To make that possible, `post()` and `reserve()` take a structural `BalanceWriteTx` that both apps' generated clients satisfy, instead of `apps/transaction`'s client type. That is the "widen this alias" `balance.type.ts` anticipated, so the adjustment endpoint has nothing left to unblock on the typing side. **Manual adjustment is still unbuilt.** It is now also the only way to correct a withdrawal row with no reservation, which the approve and reject routes refuse.
 
 > **Update, 2026-10-26:** the read migration has landed. checkBalanceAgent() currently filters holderType: MERCHANT and must be corrected to AGENT; the admin adjustment/profit and deferred write endpoints remain unimplemented.
 
@@ -3048,11 +3179,17 @@ The output carries a `DO NOT EDIT` banner. Edit the source schemas, then re-run.
 - [x] **`balance`** — 3 aggregates + 2 per-holder (endpoints 24-28)
 - [x] **`purchase` / `topup` / `withdraw` / `disbursement`** — listings (endpoints 29, 30, 34, 36)
 - [x] **`settlement`** — settled / unsettled (endpoints 37-38)
-- [ ] **Deferred — the 3 transaction write endpoints** (31, 32/33, 35): `POST transactions/topup`, `POST transactions/topup/{approve,reject}`, `POST transactions/withdraw`
+- [x] **The 3 transaction write endpoints** (31, 32/33, 35): `POST transactions/topup`, `POST transactions/topup/{approve,reject}`, `POST transactions/withdraw`. Built 2026-11-30, together with real withdrawal approve and reject (rows 40, 41); `API` approval is left to B31
 
-**35 of 38 endpoints ported.** Every read the dashboard needs is done; what remains is the write path.
+**38 of 38 endpoints ported** (2026-11-30). The write path is done, apart from withdrawal approval by `API` (B31) and the stubbed callback actions (rows 42–48).
 
-### Why the 3 write endpoints are still open
+### Why the 3 write endpoints were open (history: built 2026-11-30)
+
+> **Built 2026-11-30.** Both blockers are gone:
+> - **Fee calculation** is a dashboard-local splitter (`modules/transaction-shared/fee-split.ts`), reading fee config straight from the database. There is no TCP, per §1.
+> - **The ledger** is `@app/balance`.
+>
+> The withdrawal fee direction asked about below is answered: fees go on top, and `netNominal` is reserved.
 
 Two reasons — one structural, one blocking.
 
