@@ -6,6 +6,146 @@ Source of truth for "what to migrate" is the frontend's own API client layer at 
 
 ---
 
+## Update — 2026-11-29 post-pull comparison (frontend side)
+
+This pass compares backend `79ed2bf` with frontend `cdb3dcb`.
+- **Backend:** 2 commits past `742aa16`. Neither touches `apps/dashboard`, `docs/batch/*` or this doc, so every row in §2 stands as it was.
+- **Frontend:** 3 commits past `fcb2605`. The first two close the D35 follow-ups; the third is what the 2026-11-24 block below describes.
+- Read in source for this pass:
+  - `user.controller.ts`, `user.service.ts` (`registerMerchant`), `user-profile.service.ts`, `dto/create-{agent,merchant}.dto.ts` and `validator/email-unique.validator.ts`;
+  - `auth.constant.ts` and `auth-info.dto.ts`;
+  - `super-admin.service.ts` and `reset-password.dto.ts`;
+  - `enqueuer.service.ts`;
+  - `microservice.{enum,constant}.ts` and `config-dev.seed.ts`;
+  - the payout and QRIS `route()` methods, and `docs/upstream/sbi.md`;
+  - `named-principals.md` §5.2 and §7.
+
+| Backend commit | What it is | Frontend impact |
+|---|---|---|
+| `7bd58d8` | SBI as a third payout upstream: DANA, OVO and ShopeePay at open amounts | **Frontend work (D35).** `SBI` joins `ProviderNameEnum`, and the frontend's hand-kept `ACTIVATABLE_PROVIDER_NAMES` doesn't have it, so Super Admin can't activate it. Not ready for traffic yet (`docs/upstream/sbi.md` §6), so the frontend will mark it as not integrated |
+| `79ed2bf` | Nobu auth and signature | Same as above for `NOBU`. Nothing routes to it: `PurchaseQrisService.route()` handles MOTIONPAY only |
+
+| Frontend commit | What it is | Checked against | Result |
+|---|---|---|---|
+| `72b523f` | The retire confirm says to close windows first and names how many; a retired provider's window rows are tagged with Correct/Replace/Close disabled | `assertSettlementWindowsAreUsable()`, `loadProviderCatalogue()` | ✅ Correct. Two small edges: rows show as retired while the provider list loads, and upcoming windows aren't counted |
+| `f91ce2c` | The pre-save warning and the banner compare effective periods; Close names an upcoming window's date | `inForceWindowsByMethod()`, `effectivePeriodsOverlap` in `assertSettlementWindowsDoNotOverlap()` | ⚠️ The test matches yours, and future-dated conflicts now warn. But an overlap that has already ended still counts, so after one of two clashing windows is closed the banner keeps warning for good (D35) |
+| `cdb3dcb` | D29 part 1 (real passwords), part 3 (Create Merchant moved to SUPER_ADMIN/ADMIN), and D36 (self-service forms against a mock) | `CreateAgentDto`/`CreateMerchantDto`, `MERCHANT_REGISTRAR_ROLES`, `registerMerchant`, the user module, `EmailUniqueValidator` | ✅ Part 1. ⚠️ Part 3 and D36 are ahead of the backend: an ADMIN's Create Merchant answers 403, and the self-service forms answer 404 |
+
+**Checked against the code: three corrections to the 2026-11-24 block below.**
+- **D29 part 3, who is in `MERCHANT_REGISTRAR_ROLES`.** The block asks you to add `ROLE.ADMIN`. But its decision is that agents no longer register merchants, and with `[AGENT, ADMIN]` an agent can still do it through the API.
+  - If the decision stands, the list should be `[ROLE.ADMIN]`. SUPER_ADMIN passes either way.
+  - Either way, `registrarIsAgent` keeps working for existing agent tokens. The comment above it ("Merchants are onboarded by their agent…") would then be historical.
+  - `agentinternal@pg.id` is no longer needed for registration.
+- **D36, a wrong current password must not be a 401.** The frontend's ky hook (`src/utils/ky/hooks.ts`) sends every 401 to the login page.
+  - A 401 there would log a user out for mistyping their old password.
+  - Use the existing `ApiError.validationFailed({ currentPassword: '…' })` instead: a 422 the hook already shows as a toast.
+  - The frontend will update its mock to exercise that path, which it doesn't today.
+- **D36, two details of the profile and password routes:**
+  - **`@EmailUnique()` can't be reused as-is.** `EmailUniqueValidator.validate()` passes only when no user has the email at all, with no way to exclude one. The form always sends `email`, unchanged or not, so a name-only save would answer "email is already registered". The update needs a check that ignores the caller's own row.
+  - **Min 8 is below what SUPER_ADMIN is held to.** That is the registration minimum. `ResetPasswordDto` is `@MinLength(16)`, and `named-principals.md` §5.2 requires 16 in production for the named principals. A self-service change at 8 would let `superadmin@pg.id` drop below that. Use 16, at least for SUPER_ADMIN.
+  - Not an issue: the JWT carries `userId`, `profileId` and `role`, not the email, so an email change doesn't touch the session.
+
+**Frontend, two items ahead of the backend — decided: ship as-is, not hidden again.** Both stay visible; the two backend pieces below are what's needed to make them work for real, and until then each answers its own error as a normal toast, not a silent break:
+- Create Merchant for ADMIN (403 until `MERCHANT_REGISTRAR_ROLES` changes — row 5, D29 part 3);
+- the self-service forms (404 until rows 65–66 exist — §2.9, D36).
+
+**For you, small, noticed in passing (outside `apps/dashboard`):**
+- **`PROVIDER_CALLBACK_USER_ID` maps both `SBI` and `NOBU` to `SYSTEM_05`.** Its own comment says the map is total so that each new upstream gets a principal of its own. `RESERVED_01` (id 6) is free, and audit columns would otherwise not tell SBI callbacks from NOBU ones.
+- **`NobuQrisAuthService.resolveToken()` caches Nobu's token under `providerName: ProviderNameEnum.SBI`**, with context `NOBU_TOKEN_CONTEXT`. It looks like a copy slip; it only stays harmless while SBI caches nothing under the same context.
+- **`docs/upstream/sbi.md` §6 still lists "No SBI branch in `DisbursementService.route()`".** The branch exists since `7bd58d8`.
+- **The dev seed now activates SBI and NOBU automatically.** `DEV_PROVIDERS` is derived from the enum, so both appear in every dev provider dropdown, with no base fees.
+- **A provider-list endpoint** would end the frontend's hand copy of `ProviderNameEnum`. This is the first time it drifted (D35 item 5).
+
+**Re-checked, unchanged:**
+- D21 (withdrawal create/approve), D31's and D33's questions, and D34's backend half.
+- The dev seed's `MOTIONPAY`/`QRIS`/`TOPUP` base fee.
+- `settlement-policy.dto.ts:248`'s `"immediately on capture"`.
+
+---
+
+## Update — 2026-11-24 frontend-initiated: merchant registration opens to ADMIN/SUPER_ADMIN, plus two new self-service endpoints
+
+Frontend-initiated, not a backend pull: three decisions made on the frontend side this pass, two of which need one thing each from you. Read in source: `auth.constant.ts` (`MERCHANT_REGISTRAR_ROLES`), `roles.guard.ts`, `user.controller.ts`/`user.service.ts` (`registerMerchant`), `named-principals.md` §7.
+
+**1. Merchant registration moves from AGENT-only to ADMIN/SUPER_ADMIN-only (D29, part 3 - new).**
+- Decision: agents no longer register merchants; ADMIN and SUPER_ADMIN do, from the dashboard's own Create Merchant screen (`/acc-management/create-merchant`, now gated `["SUPER_ADMIN", "ADMIN"]`, was `["AGENT"]`).
+- **SUPER_ADMIN needs nothing from you.** It already reaches `registerMerchant` - `RolesGuard` lets it through any `@Roles()` as a wildcard (`roles.guard.ts:39`), and `registrarIsAgent` already degrades gracefully for a non-agent caller (no `AgentShareholder` row, no FK violation on `agentId`). Same shape as the SUPER_ADMIN-registered merchant D31's side question already describes ("has none").
+- **Plain ADMIN does.** `MERCHANT_REGISTRAR_ROLES` is `[ROLE.AGENT]` only, and ADMIN gets no wildcard, so it gets a 403 today. **Needed: add `ROLE.ADMIN` to `MERCHANT_REGISTRAR_ROLES`.** Nothing else - `registrarIsAgent`'s existing check already covers an ADMIN caller the same way it covers SUPER_ADMIN.
+- This also answers the question `named-principals.md` §7 raised and left open: "Decide whether SUPER_ADMIN belongs in `MERCHANT_REGISTRAR_ROLES` before turning it on." Decided: yes, and ADMIN too.
+
+**2. D29's password question is answered: (a) admin-entered, with a (b)-style generate button - needs nothing from you (D29, part 1 - closed).**
+- `createAgent()` and `createMerchant()` now send a real `password` (both hardcoded `"password123"` before). The create-agent/create-merchant forms have a password field the admin can type into or fill with a client-generated one; nothing is sent anywhere until submit. Still `@MinLength(8)`, matching both DTOs unchanged.
+- After a successful create, a modal shows the new account's email and password once, for the admin to copy, and warns it won't be shown again.
+
+**3. Two endpoints the frontend now calls against its own mock, and needs for real (rows 65-66, new; D36).**
+- `named-principals.md` §7: "The password-change API is still needed: 'change my own password' requiring the current one... There is no password endpoint in the dashboard today." This is that endpoint, plus a matching self-service profile-edit one - both scoped to the caller's own row.
+- See §2.9 and D36 for the full shapes.
+
+> *2026-11-29: checked against the code. Three corrections apply: `MERCHANT_REGISTRAR_ROLES` should drop AGENT if agents no longer register; a wrong current password should be a 422, not a 401; and the profile update can't reuse `@EmailUnique()` as-is, and the self-service minimum should be 16 for SUPER_ADMIN. See the 2026-11-29 block.*
+
+---
+
+## Update — 2026-11-23 post-pull comparison (frontend side)
+
+This pass compares backend `742aa16` with frontend `fcb2605`.
+- **Backend:** 5 commits and a merge past `5a8147d`, which was this doc's 2026-11-20 entry. None touches `apps/dashboard`, `docs/batch/*` or this doc, so every row in §2 stands as it was.
+- **Frontend:** 3 commits past `e8fc4da`, all answering D35, checked here for the first time.
+- Read in source for this pass:
+  - `super-admin.service.ts` (`upsertBaseFee`, `assertBaseFeeReferencesResolve`, `loadProviderCatalogue`, `findAllBaseFee`, `upsertSettlementWindow`, `assertSettlementWindowsAreUsable`, `upsertProvider`, `assertProvidersCanRetire`);
+  - `config-common.service.ts`;
+  - `microservice.enum.ts`;
+  - `enqueuer.service.ts`;
+  - config migration `20261105200000` and `config-dev.seed.ts`;
+  - the two changed services below.
+
+| Backend commit | What it is | Frontend impact |
+|---|---|---|
+| `f9a5a88` | A non-terminal payout callback no longer hands the reservation back | No task. "Reserved Balance" now includes PENDING payouts until a SUCCESS or FAILED callback. A Jatelindo payout answered `A01`/`E99`/`E18` that never gets a terminal callback stays reserved for good, and no dashboard route can resolve it. The frontend tracks this as a waiting item; see D22 |
+| `f562a5a` | Settlement batches: `CLAIM_LIMIT` 500 → 100, with an explicit 120 s transaction timeout | No task. Before this, a merchant with a backlog could never be settled (10h). It matters for a future run/batch history screen |
+| `b851c40` | Build-order 7b, 10g and 10h | — |
+| `1c772b3`, `a47af71` | `uat-local` payout cron | — UAT now has payouts. Amounts ending 78–81 stay PENDING (`E18`), and 97 (`CREATE_500`) has no `bankReference` |
+| `742aa16` | Merge | — |
+
+| Frontend commit | What it is | Checked against | Result |
+|---|---|---|---|
+| `1b0b039` | D35 #1: Activate New Provider; the mock's provider and base-fee stores shared across fake entry files | `ProviderNameEnum`, `upsertProvider()` | ✅ Offers `ProviderNameEnum` minus `INTERNAL`, less the names the GET already returns |
+| `4b60f52` | D35 #2: Add Base Fee, the existing/deleted warnings and the restore confirm. D35 #3: label normalize, `timezone` on Correct and Replace, a pre-save multi-window warning, and Close's last-window line | `upsertBaseFee()`, `assertBaseFeeReferencesResolve()`, `loadProviderCatalogue()`, `findAllBaseFee()`, `config-common.service.ts`, `upsertSettlementWindow()`, `runsFor()` | ✅ #2, #3a, #3b and #3d. ⚠️ #3c checks only windows in force today |
+| `fcb2605` | Optional follow-ups: the FOLLOW_UPSTREAM hint, payout rails labelled, the base-fee provider filter, a retire warning, and display labels | `runsFor()`, `assertSettlementWindowsAreUsable()`, `PaymentMethodNameEnum` | ✅ The hint, labels and filter. ⚠️ The retire warning gives the wrong order |
+
+**D35: the go-live gaps are closed.** A partner can now be brought live in production from the UI: activate it (row 58), add its base fees (row 56), then its windows (row 61).
+- **The base-fee form can't build a triple you'd refuse:**
+  - its providers are the active rows of row 60, which is your `knownProviders`;
+  - its methods come from `common/div?div=PAYMENT_METHOD_<type>`, which filters on the same `transactionTypes` your POST checks.
+
+Two small frontend follow-ups keep D35 open:
+- **Retire, then close, doesn't work.**
+  - The retire confirm says to close the partner's windows "separately on Settlement Windows".
+  - After a retire, `assertSettlementWindowsAreUsable()` refuses those windows (`provider 'X' is not configured`), so Close, Correct and Replace all fail until the provider is re-activated.
+  - The frontend will reword the confirm to say close them first, and lock a retired provider's rows.
+- **The pre-save multi-window warning checks only today.**
+  - `draftWillCreateMultipleInForce` returns false for a future-dated draft.
+  - `inForceWindowsByMethod(now)` runs on every tick. So a future-dated window beside an open-ended one on the same method puts two in force from its start date, and `runsFor()` then skips the method.
+  - That is how a partner switch on a date is entered. The frontend will compare effective periods instead.
+
+**For you, small:**
+- **Retiring a provider and its windows.** The 2026-11-20 block noted that retiring leaves a provider's windows in force. They also can't be closed afterwards, because the window upsert refuses a retired provider.
+  - So the only order that works is: close the windows, deactivate the fees, retire. Recovery is re-activate, close, retire again.
+  - Two options, neither urgent:
+    - refuse retire while the provider has an in-force or upcoming window, as `assertProvidersCanRetire()` already does for active base fees;
+    - or let an entry through for a retired provider when it only sets `effectiveTo` on a stored row.
+  - Either way, D27's "Retiring one" now states the order.
+- **The dev seed has a base fee your own POST would refuse:** `MOTIONPAY`/`QRIS`/`TOPUP` in `DEV_BASE_FEES` (`config-dev.seed.ts`). QRIS supports `PURCHASE` only (migration `20261105200000`).
+  - It is exactly the "inserts successfully and then never matches" row that `assertBaseFeeReferencesResolve()`'s comment describes.
+  - On a dev database, Super Admin > Base Fees lists it, and any edit fails with `[0].transactionType: QRIS supports PURCHASE, not TOPUP`.
+  - Dropping the row, or moving it to `TRANSFERBANK`, fixes it.
+- **A payout that never resolves, after `f9a5a88`.** Holding the reservation is the right call. But nothing in `apps/dashboard` can then inquire, resolve or release it, so the money stays in RESERVED until a callback that may never come. Worth deciding whether that is a provider status inquiry, a manual resolve with an audit trail, or part of D22's adjustment.
+
+**Re-checked, unchanged:**
+- D29 part 1 (the hardcoded password), D21 (withdrawal create/approve), D31's and D33's questions, and D34's backend half.
+- Both nits from the 2026-11-20 block: `settlement-policy.dto.ts:248` still says `"immediately on capture"`, and `ProviderDto`'s comment is still stale.
+
+---
+
 ## Update — 2026-11-20 post-push comparison (frontend side)
 
 This pass compares frontend `e8fc4da` (3 commits past `6bc1bb9`) against backend `9ea132f`.
@@ -49,6 +189,8 @@ Full write-up: D35.
   - A replacement partner's window on the same method then makes two in force.
 
 **Re-checked, unchanged:** D29 part 1 (the hardcoded password); D21 (withdrawal create/approve); D31's and D33's questions; D34's backend half.
+
+> *2026-11-23: D35's three gaps were fixed the same day (`1b0b039`, `4b60f52`), and two small follow-ups remain. See the 2026-11-23 block.*
 
 ---
 
@@ -483,9 +625,9 @@ Two more columns since the last pass: **Issue & Responsible** (populated only wh
 | 1 | POST | `login` | `auth` | `postLogin` | Public | ✅ Matches | — | — |
 | 2 | GET | `permissions` | `permissions` | `getPermissionByAuthInfo`, `fetchPermissionAll` | Any authenticated (see D8) | ✅ Matches | — | — |
 | 3 | GET | `permissions/:id` | `permissions` | `fetchPermissionById` | Any authenticated | ✅ Matches | — | — |
-| 4 | GET | `user/profile` | `users` | `getUserProfile` | Any authenticated (own profile) | ✅ Matches. Since `4d1a0f8` (2026-11-13) the `agent` and `merchant` blocks also carry `bankCode` | None. The frontend types and mock carry `bankCode` since `0021acb` (2026-11-16), and the rebuilt read-only My Profile shows it. It is the only user-profile route: no update-profile or change-password route exists, so the page's edit UI is hidden | — |
-| 5 | POST | `user/admin/register-merchant` | `users` | `createMerchant` | `AGENT` (backend `@Roles`, frontend route `/acc-management/create-merchant`) | ⚠️ **Updated 2026-11-09** — frontend no longer sends the removed `settlementInterval`; `@Roles(AGENT)` is now **enforced** (SUPER_ADMIN passes as a wildcard) | **Frontend.** `createMerchant()` hardcodes `password: "password123"` for every merchant (D29). Route gating already matches the enforced role. New merchants receive the default `FOLLOW_UPSTREAM` policy (D24) | — |
-| 6 | POST | `user/admin/register-agent` | `users` | `createAgent` | Backend `@Roles`: `SUPER_ADMIN`, `ADMIN` (`AGENT_ADMIN_ROLES`). Frontend route `/acc-management/create-agent` grants `SUPER_ADMIN` and, since `ea57c4e` (2026-11-19), `ADMIN` | ⚠️ **Updated 2026-11-10** — `@Roles(SUPER_ADMIN, ADMIN)` is **enforced** (2026-11-09). The `bankCode` defect is fixed on the frontend (`c4a0629`); the hardcoded password remains (D29 part 1) | **Frontend + product.** `createAgent()` still hardcodes `password: "password123"`; that waits on a product decision (D29). ~~Sends `bankCode: agentData.bankName`~~ fixed 2026-11-10: it now sends `agentData.bankCode`. **Older, minor residual gap:** The lockout that made this route unreachable is fixed. One narrower gap remains: `roles: ["SUPER_ADMIN"]` on this route doesn't include plain `ADMIN`, which backend's `AGENT_ADMIN_ROLES` does permit — low priority, since no `ADMIN`-role account exists in the test data yet (§7 only exercises `SUPER_ADMIN`/`AGENT`/`MERCHANT`). *Closed 2026-11-19 (`ea57c4e`): the route lists `ADMIN` too* | — (body is `CreateAgentDto`, already correct — no backend change needed) |
+| 4 | GET | `user/profile` | `users` | `getUserProfile` | Any authenticated (own profile) | ✅ Matches. Since `4d1a0f8` (2026-11-13) the `agent` and `merchant` blocks also carry `bankCode` | None for the GET itself. **Updated 2026-11-24:** the edit-profile and change-password UI that used to hide behind "no such route exists" is live again, against the frontend's own mock - see rows 65-66 (new) | — |
+| 5 | POST | `user/admin/register-merchant` | `users` | `createMerchant` | Backend `@Roles`: `AGENT` only (`MERCHANT_REGISTRAR_ROLES`) - **needs `ADMIN` added, see D29 part 3.** SUPER_ADMIN already passes as `RolesGuard`'s wildcard. Frontend route `/acc-management/create-merchant` now grants `SUPER_ADMIN`, `ADMIN` only (was `AGENT`) | ⚠️ **Updated 2026-11-24** — frontend sends a real password (D29 part 1, closed) and moved the route to `SUPER_ADMIN`/`ADMIN`, ahead of the backend `@Roles()` change it now needs | **Backend.** Add `ROLE.ADMIN` to `MERCHANT_REGISTRAR_ROLES` (D29 part 3). Until then an ADMIN account gets a 403 from the real backend, even though the frontend shows them the page - the mock doesn't enforce roles, so this gap only shows up against the real backend. New merchants still receive the default `FOLLOW_UPSTREAM` policy (D24). **2026-11-29:** if agents no longer register merchants, make the list `[ROLE.ADMIN]` rather than adding to `[ROLE.AGENT]`; otherwise an agent can still register through the API. The frontend may hide the page from ADMIN until this lands | — (body unchanged; `password` is now a real value, not a hardcoded string) |
+| 6 | POST | `user/admin/register-agent` | `users` | `createAgent` | Backend `@Roles`: `SUPER_ADMIN`, `ADMIN` (`AGENT_ADMIN_ROLES`). Frontend route `/acc-management/create-agent` grants `SUPER_ADMIN` and, since `ea57c4e` (2026-11-19), `ADMIN` | ⚠️ **Updated 2026-11-10** — `@Roles(SUPER_ADMIN, ADMIN)` is **enforced** (2026-11-09); `bankCode` fixed the same day (`c4a0629`). **D29 part 1 closed 2026-11-24:** the hardcoded password is gone too | **None.** `createAgent()` now sends a real password - typed by the admin or generated client-side (D29, closed). `bankCode` was fixed 2026-11-10. The `ADMIN`-role gap was closed 2026-11-19 (`ea57c4e`) | — (body is `CreateAgentDto`, already correct — no backend change needed) |
 | 7 | GET | `agent-detail` | `agent-detail` | `getAgentList` | `SUPER_ADMIN` | ✅ Matches | — | — |
 | 8 | GET | `agent-detail/dropdown` | `agent-detail` | `getDropdownAgent` | `SUPER_ADMIN` | ✅ Matches | — | — |
 | 9 | GET | `agent-detail/:userId` | `agent-detail` | `getAgentById` | `SUPER_ADMIN` | ✅ Matches | — | — |
@@ -657,12 +799,12 @@ New `SuperAdminController` (`apps/dashboard/src/super-admin`). It has no legacy 
 |---|---|---|---|---|---|---|---|---|
 | 54 | POST | `super-admin/register-admin` | *(none — new)* | `registerAdmin` — **matches (2026-11-20)** | `SUPER_ADMIN` (enforced) | ✅ Live (`e0870db`, 2026-11-05) | None. The Super Admin > Register Admin screen (`e8fc4da`) enforces the 16-character minimum and shows the `@EmailUnique()` refusal | `CreateAdminDto { email, password (min 16), fullname, address, phone }` |
 | 55 | POST | `super-admin/reset-password` | *(none — new)* | `resetSuperAdminPassword` — **matches (2026-11-20)** | `SUPER_ADMIN` (enforced) | ✅ Live (`e0870db`) | None. Resetting `superadmin@pg.id`/`agentinternal@pg.id` is the documented first step after go-live (`named-principals.md` §6); each login on the provisioning password logs a warning until it's done. The Super Admin > Reset Password screen (`e8fc4da`) now does it, enforces the 16-character minimum, and shows the 404 and the machine-principal 403 as returned. It is also, for now, the only way to give a dashboard-created account its own password (D29) | `ResetPasswordDto { email, password (min 16) }` |
-| 56 | POST | `super-admin/base-fee` | *(none — new)* | `upsertSuperAdminBaseFees` — **matches; existing rows only (D35)** | `SUPER_ADMIN` (enforced) | ✅ Fixed (`18ee3dc`, 2026-11-06) | **Frontend (D35).** The Super Admin > Base Fees screen sends `isActive` as a JSON boolean (settling D25) and money/percentage as decimal strings. But it has no way to add a triple, and a production database starts with no base fees. Saving a soft-deleted row also restores it without saying so. See D25 for the full rejection table | Array of `UpsertBaseFeeDto { providerName, paymentMethodName, transactionType, isActive: boolean, feeProviderFixed: "1000.00", feeProviderPercentage: "0.7250" }`. `isActive` must be a real JSON boolean |
+| 56 | POST | `super-admin/base-fee` | *(none — new)* | `upsertSuperAdminBaseFees` — **matches; add and edit (2026-11-23)** | `SUPER_ADMIN` (enforced) | ✅ Fixed (`18ee3dc`, 2026-11-06) | **Done (D35 #2, `4b60f52`).** The Super Admin > Base Fees screen sends `isActive` as a JSON boolean (settling D25) and money/percentage as decimal strings. It can also add a triple: the provider comes from row 60's active rows, and the method from `common/div?div=PAYMENT_METHOD_<type>`, which applies the same `transactionTypes` rule as this POST. It warns when the triple already exists or is soft-deleted, and confirms before a save restores a deleted row. A retired provider's rows are refused here (`provider 'X' is not configured`); the screen doesn't lock them yet (frontend, optional). See D25 for the full rejection table | Array of `UpsertBaseFeeDto { providerName, paymentMethodName, transactionType, isActive: boolean, feeProviderFixed: "1000.00", feeProviderPercentage: "0.7250" }`. `isActive` must be a real JSON boolean |
 | 57 | GET | `super-admin/base-fee` | *(none — new)* | `getSuperAdminBaseFees` — **matches (2026-11-20)** | `SUPER_ADMIN` (enforced) | ✅ Live (`18ee3dc`; `isActive`/`deletedAt` added `1f8fda1`) | Use only on an admin fee-config screen; `fee/config` (row 19) stays the operational read | — returns `BaseFeeDto[]` **including inactive and soft-deleted** rows |
-| 58 | POST | `super-admin/provider` | *(none — new)* | `upsertSuperAdminProviders` — **matches; re-activation only (D35)** | `SUPER_ADMIN` (enforced) | ✅ Live (`5e44ef6`, 2026-11-09) | **Frontend (D35).** Activates or reactivates a partner (D27). Required before any base fee or settlement window can be created for that partner in production. The Super Admin > Providers screen offers Activate only on a retired row it already lists, so a partner that was never configured (every partner, in production) can't be activated from the UI | Array of `{ name: ProviderNameEnum }` |
-| 59 | POST | `super-admin/provider/retire` | *(none — new)* | `retireSuperAdminProviders` — **matches (2026-11-20)** | `SUPER_ADMIN` (enforced) | ✅ Live (`b711389`, 2026-11-09) | Refused (422 naming the fee codes) while the provider still has an active base fee; `INTERNAL` is always refused (D27). The screen disables Retire for `INTERNAL` and shows the fee-code refusal. Retiring leaves the partner's settlement windows in force (see the 2026-11-20 block) | Array of `{ name: ProviderNameEnum }` |
+| 58 | POST | `super-admin/provider` | *(none — new)* | `upsertSuperAdminProviders` — **matches (2026-11-23)** | `SUPER_ADMIN` (enforced) | ✅ Live (`5e44ef6`, 2026-11-09) | **Done (D35 #1, `1b0b039`).** Activates or reactivates a partner (D27). Required before any base fee or settlement window can be created for that partner in production. The Super Admin > Providers screen re-activates a retired row and, through Activate New Provider, activates a partner that was never configured. It offers `ProviderNameEnum` minus `INTERNAL`, less the names row 60 already returns. **2026-11-29:** its hand-kept copy of the enum is missing `SBI` and `NOBU` (`7bd58d8`, `79ed2bf`), so neither can be activated from the screen yet (D35) | Array of `{ name: ProviderNameEnum }` |
+| 59 | POST | `super-admin/provider/retire` | *(none — new)* | `retireSuperAdminProviders` — **matches (2026-11-20)** | `SUPER_ADMIN` (enforced) | ✅ Live (`b711389`, 2026-11-09) | Refused (422 naming the fee codes) while the provider still has an active base fee; `INTERNAL` is always refused (D27). The screen disables Retire for `INTERNAL` and shows the fee-code refusal. Retiring leaves the partner's settlement windows in force (see the 2026-11-20 block). It also blocks every later window write for that provider (row 61), so its windows have to be closed **before** retiring. Since `72b523f` the screen's confirm says so and names how many windows are in force | Array of `{ name: ProviderNameEnum }` |
 | 60 | GET | `super-admin/provider` | *(none — new)* | `getSuperAdminProviders` — **matches (2026-11-20)** | `SUPER_ADMIN` (enforced) | ✅ Live (`5e44ef6`) | `common/div?div=PROVIDER` (row 18) stays the dropdown read | — returns `ProviderDto { name, createdAt, deletedAt }[]`, retired included |
-| 61 | POST | `super-admin/settlement-window` | *(none — new)* | `upsertSettlementWindows` — **matches; four small fixes (D35)** | `SUPER_ADMIN` (enforced) | ✅ Fixed 2026-11-09 (`b4e10c4`; it was a 500 on every request from `3a776b2`) | **Frontend (D35), small.** The Super Admin > Settlement Windows screen was built 2026-11-20 (`e8fc4da`) with Add, Correct, Replace and Close. Replace sends the closing entry and the new row in one batch, and Correct resends `effectiveFrom`, `effectiveTo` and `settlementTime`. Still open: the label is upper-cased by CSS only; Correct omits `timezone`; there is no pre-save warning for a second in-force window; and Close gives no warning on a purchase method's only window. **Background, more valuable since `5c7ffad` (2026-11-11):** Production now starts with **no** windows for any partner, so `FOLLOW_UPSTREAM` resolves nothing until rows are posted here. This is the API the frontend's parked `UpstreamSettlementWindow` screen was waiting for. The POST is an upsert on `(providerName, paymentMethodName, label, effectiveFrom)`: the same key corrects a row, and a new `effectiveFrom` is a new schedule. Don't offer `businessDaysOnly: true` (422). Show overlap errors against `label` (D26). The full rejection list is in the 2026-11-11 update block. **Settleability (2026-11-16, from `e383917`):** the API accepts several windows on one payment method, but settlement resolves by method alone, so a method with more than one in-force window — across providers too — is skipped and cannot settle under `FOLLOW_UPSTREAM` today. A screen should warn before saving a second in-force window for a method. **Correcting and replacing (2026-11-17, from `upsertSettlementWindow`):** unlike D32, an omitted optional field is **reset**, not kept — the update writes `effectiveTo ?? null`, `settlementTime ?? null` and `timezone ?? SETTLEMENT_TIMEZONE` — so an edit must resend the row's own `effectiveTo`/`settlementTime`, or it re-opens a closed window. A new `effectiveFrom` does not close the old row either: the overlap check needs **both** the hours and the effective periods to overlap, so a new schedule whose hours overlap the still-open old row is a 422 on `[i].label` ("already stored") unless the same batch also closes the old row. **Purchase methods only (2026-11-19, 10b):** settlement claims `PurchaseTransaction` alone, so a window on a non-purchase method (`TRANSFERBANK`, `TRANSFEREWALLET_*`) never settles anything. Under a `'*'` `FOLLOW_UPSTREAM` policy, a payout rail with two windows also logs an enqueuer error every tick. A screen should mark such windows as unused; `common/div?div=PAYMENT_METHOD_PURCHASE` lists the three purchase methods | Array of `UpsertSettlementWindowDto { providerName, paymentMethodName, label: /^[A-Z][A-Z0-9_]{1,23}$/, windowStart: "HH:MM", windowStartDayOffset: -1\|0, windowEnd: "HH:MM", settlementOffset: 0-31, settlementTime?: "HH:MM"\|null, businessDaysOnly: false, timezone?, effectiveFrom: ISO, effectiveTo?: ISO\|null }` |
+| 61 | POST | `super-admin/settlement-window` | *(none — new)* | `upsertSettlementWindows` — **matches; one follow-up (D35)** | `SUPER_ADMIN` (enforced) | ✅ Fixed 2026-11-09 (`b4e10c4`; it was a 500 on every request from `3a776b2`) | **Frontend (D35), one follow-up.** The Super Admin > Settlement Windows screen (`e8fc4da`) has Add, Correct, Replace and Close. Replace sends the closing entry and the new row in one batch. Correct resends `effectiveFrom`, `effectiveTo`, `settlementTime` and, since `4b60f52`, `timezone`. Also since `4b60f52`: the label's value is upper-cased, and Close says when it removes a purchase method's last in-force window. Since `f91ce2c`, the modal warning and the table banner compare effective periods, as your overlap check does, so a future-dated overlap warns too. The banner still counts an overlap that has already ended (D35). **Retired providers (2026-11-23):** `assertSettlementWindowsAreUsable()` refuses a retired provider, so its windows can't be closed after a retire (row 59). Since `72b523f` the screen locks those rows. **Background, more valuable since `5c7ffad` (2026-11-11):** Production now starts with **no** windows for any partner, so `FOLLOW_UPSTREAM` resolves nothing until rows are posted here. This is the API the frontend's parked `UpstreamSettlementWindow` screen was waiting for. The POST is an upsert on `(providerName, paymentMethodName, label, effectiveFrom)`: the same key corrects a row, and a new `effectiveFrom` is a new schedule. Don't offer `businessDaysOnly: true` (422). Show overlap errors against `label` (D26). The full rejection list is in the 2026-11-11 update block. **Settleability (2026-11-16, from `e383917`):** the API accepts several windows on one payment method, but settlement resolves by method alone, so a method with more than one in-force window — across providers too — is skipped and cannot settle under `FOLLOW_UPSTREAM` today. A screen should warn before saving a second in-force window for a method. **Correcting and replacing (2026-11-17, from `upsertSettlementWindow`):** unlike D32, an omitted optional field is **reset**, not kept — the update writes `effectiveTo ?? null`, `settlementTime ?? null` and `timezone ?? SETTLEMENT_TIMEZONE` — so an edit must resend the row's own `effectiveTo`/`settlementTime`, or it re-opens a closed window. A new `effectiveFrom` does not close the old row either: the overlap check needs **both** the hours and the effective periods to overlap, so a new schedule whose hours overlap the still-open old row is a 422 on `[i].label` ("already stored") unless the same batch also closes the old row. **Purchase methods only (2026-11-19, 10b):** settlement claims `PurchaseTransaction` alone, so a window on a non-purchase method (`TRANSFERBANK`, `TRANSFEREWALLET_*`) never settles anything. Under a `'*'` `FOLLOW_UPSTREAM` policy, a payout rail with two windows also logs an enqueuer error every tick. A screen should mark such windows as unused; `common/div?div=PAYMENT_METHOD_PURCHASE` lists the three purchase methods | Array of `UpsertSettlementWindowDto { providerName, paymentMethodName, label: /^[A-Z][A-Z0-9_]{1,23}$/, windowStart: "HH:MM", windowStartDayOffset: -1\|0, windowEnd: "HH:MM", settlementOffset: 0-31, settlementTime?: "HH:MM"\|null, businessDaysOnly: false, timezone?, effectiveFrom: ISO, effectiveTo?: ISO\|null }` |
 | 62 | GET | `super-admin/settlement-window` | *(none — new)* | `getSettlementWindows` — **matches (2026-11-20)** | `SUPER_ADMIN` (enforced) | ✅ Live (`3a776b2`) | Returns derived `window`/`releases` display strings, so no client-side formatting is needed. A dev database has the four seeded windows; a production one starts empty (`5c7ffad`) | — returns `SettlementWindowDto[]` (`id`, provider/method/label, the time fields, `timezone`, `businessDaysOnly`, `effectiveFrom`/`effectiveTo` as `+07:00` ISO, `deletedAt`, `window`, `releases`), retired included, newest schedule first per rail |
 
 ---
@@ -688,6 +830,23 @@ table.
 > itself on `INSTANT` would be writing itself a credit line against money we
 > have not received. AGENT is excluded too, since an agent should not set the
 > fees it earns a share of.
+
+---
+
+### 2.9 Frontend-first: self-service profile and password change (added 2026-11-24)
+
+Like row 53, these are endpoints the frontend calls that don't exist in
+`apps/dashboard` yet — but the opposite direction from row 53's "backend built
+it, the UI has to catch up." Here the frontend decided the contract and is
+calling it already, against its own mock (`fake/profile.fake.ts`), so My
+Profile's edit-profile and change-password UI are both live in dev today.
+Needed from you: the two real routes, matching the shapes below. Full write-up
+in **D36**.
+
+| # | Method | Path | Legacy module | Frontend caller | Role | Status | Issue & Responsible | Request Body / Requirement |
+|---|---|---|---|---|---|---|---|---|
+| 65 | POST | `user/change-password` | `users` | `changeMyPassword` (new, `src/api/user.api.ts`) | Any authenticated (own account) | 🆕 New — not built; frontend mocks it | **Backend.** `named-principals.md` §7's "change my own password, requiring the current one." The mock does not check `currentPassword` against anything real (same convention as login — "password is ignored, any value works"); the real route must | `ChangePasswordDto { currentPassword: string, newPassword: string (min 8) }`. Verify `currentPassword` against the caller's own hash first — 401 if it doesn't match, the one case where leaving it unchecked (as the mock does) would be wrong — then set `newPassword` (hashed) on that same row. Nothing else changes. **Corrected 2026-11-29:** answer a mismatch with a 422 on `currentPassword` (`ApiError.validationFailed`), not a 401. The frontend's ky hook sends every 401 to the login page. Use a minimum of 16, at least for SUPER_ADMIN (`ResetPasswordDto`, `named-principals.md` §5.2) |
+| 66 | PATCH | `user/profile` | `users` | `updateMyProfile` (new, `src/api/user.api.ts`) | Any authenticated (own account) | 🆕 New — not built; frontend mocks it | **Backend.** My Profile's edit form (name + email), unhidden now that both this and row 65 exist on the frontend | `UpdateProfileDto { name: string, email: string }`. `email` → `User.email` (reuse `@EmailUnique()`, excluding the caller's own row; **2026-11-29:** the validator has no exclusion today, and the form always sends `email`, so a check that ignores the caller's row is needed). `name` is one wire field mapped to whichever column is that role's display name: `AdminDetail.fullname` / `AgentDetail.fullname` for ADMIN/SUPER_ADMIN/AGENT, `MerchantDetail.businessName` for MERCHANT — the same per-role split row 4's read side already documents. Returns the same `ProfileDto` shape as row 4 |
 
 ---
 
@@ -821,36 +980,37 @@ Unchanged from legacy — the frontend's `ResponseDto<T>` in `global.type.ts` al
 
 ## 5. Decisions
 
-Thirty-five entries (D1–D35), each a real defect or ambiguity found while reading the legacy code — or, from D24 on, a change the backend has made that reaches your side. Most are settled; the eight in the table below are still open. D28–D31, D33 and D35 are frontend defects found during the frontend-side comparisons, and none needs a backend change. D34 had a backend half and a frontend half. Their status:
+Thirty-six entries (D1–D36), each a real defect or ambiguity found while reading the legacy code — or, from D24 on, a change the backend has made that reaches your side, or, from D36, a new contract the frontend is asking you to build. Most are settled; the nine in the table below are still open. D28, D30, D31, D33 and D35 are frontend defects found during the frontend-side comparisons, and none needs a backend change. D34 had a backend half and a frontend half. Their status:
 
 - **D28** was fixed on the frontend on 2026-11-10.
-- **D29**'s `bankCode` half was fixed the same day; its password half waits on a product decision.
+- **D29** is fixed on the frontend in full (`bankCode`, the password, and the ADMIN/SUPER_ADMIN registrar change) as of 2026-11-24. One backend change is still open: add `ADMIN` to `MERCHANT_REGISTRAR_ROLES`. *2026-11-29: and drop `AGENT` from it, if agents really no longer register merchants (2026-11-29 block).*
 - **D30** was fixed in `b77c1af`.
 - **D31**, found 2026-11-11 in the handlers that D30's fix rewrote, was fixed the same day (`bd0c56f`). Its side question, whether shareholders can be cleared to none, is still open for the backend; see the end of D31.
 - **D33**, found 2026-11-16, was fixed the same day. Its two side questions (merchant read access, removing a mistaken policy row) are still open for the backend/product; see the end of D33.
 - **D34**, found 2026-11-19 from build-order finding 10b. The frontend half, three small fixes on the settlement-policy tab, was done the same day (`d35773d`) and checked on 2026-11-20. The backend half, the wildcard claim, is still open.
-- **D35**, found 2026-11-20 in the Super Admin screens (`e8fc4da`), is open on the frontend:
-  - Providers can't activate a partner that was never configured.
-  - Base Fees can't add a row.
-  - Settlement Windows needs four small fixes.
+- **D35**, found 2026-11-20 in the Super Admin screens (`e8fc4da`). Its three go-live gaps were fixed the same day (`1b0b039`, `4b60f52`), and the two 2026-11-23 follow-ups were fixed in `72b523f` and `f91ce2c`. Two small frontend items keep it open (2026-11-29):
+  - the provider list is missing `SBI` and `NOBU`;
+  - the overlap banner still counts overlaps that have already ended.
 
-  Nothing in it needs a backend change.
+  Nothing in it needs a backend change. A provider-list endpoint would prevent the first from recurring.
 - **D25**'s one caller-side change landed with the same screens (`e8fc4da`), so it is settled.
+- **D36**, added 2026-11-24. Two new endpoints the frontend needs and is already mocking: self-service change-password and edit-profile. Nothing built on the backend yet. *2026-11-29: three contract corrections, all in the 2026-11-29 block: a 422 rather than a 401 for a wrong current password, an email check that excludes the caller, and a minimum of 16 for SUPER_ADMIN.*
 
 ### Open — needs a decision or action
 
 | # | What | Who acts | Why it matters |
 |---|---|---|---|
 | **D34** | Settlement doesn't honour a method's own policy while the merchant's `'*'` policy is `INSTANT`/`FIXED_DELAY`/`SCHEDULED` (build-order 10b), and it settles purchase methods only | **You:** fix the wildcard claim, either by skipping methods with their own policy or by fanning every mode out per method, and decide whether the policy POST should refuse non-purchase methods. **Frontend:** done (`d35773d`) — the tab warns, offers purchase methods only, and the `INSTANT` hint is fixed; remove the warning once your fix lands | A `'*'` `INSTANT` merchant with a `QRIS` delay is paid for QRIS within ten minutes: the early payout the design exists to prevent. Latent, because no merchant with that shape has purchases yet |
-| **D35** | The Super Admin screens (`e8fc4da`) match every contract, but can't bring a partner live in production: Providers has no way to activate a never-configured partner, Base Fees has no way to add a row, and Settlement Windows needs four small fixes | **Frontend.** Add "activate provider" for names not yet listed, add "add base fee" (and say when a save restores a soft-deleted row), and fix the window screen's label case, `timezone` on Correct, pre-save multi-window warning and Close warning | Production `config.Provider` holds `INTERNAL` alone and has no base fees or windows, so until this lands the go-live steps in rows 58 and 56 still need raw API calls, and row 61's screen has no provider to offer until row 58 is done |
-| **D22** | Snapshot balance reads, the agent holder-filter fix, frontend three-bucket support, and the admin profit view are all done; only the manual-adjustment write feature remains | **You** — build the `BalanceAdjustment` endpoint (mandatory reason, visible audit history, `BigInt` id serialized as a string) when ready | Admins can see profit and all three buckets everywhere now; manual balance correction still has no write path at all. `2427cc7` (2026-11-18) shows the cost: before it, a payout that failed at create stranded its money in RESERVED, with nothing able to move it back |
-| **D29** | Dashboard agent/merchant registration hardcodes `password: "password123"`. The `bankCode` half was fixed on the frontend 2026-11-10 (`c4a0629`) | **You + product** to decide how a new account's first password is set; then the frontend implements it | Every dashboard-created account shares a password that ships in the JS bundle |
+| **D35** | The Super Admin screens can bring a partner live in production since `1b0b039`/`4b60f52`, and the retire-order and future-dated-overlap follow-ups are fixed (`72b523f`, `f91ce2c`). Two small items remain (2026-11-29): the provider list lacks `SBI`/`NOBU`, and the overlap banner counts overlaps that have already ended | **Frontend.** Add both names to `ACTIVATABLE_PROVIDER_NAMES`, marked as not yet integrated; drop overlaps whose end has passed. **You, optional:** a provider-list endpoint; refuse retire while in-force windows remain (2026-11-23 block) | Neither new provider can be activated from the screen. After a clash is fixed by closing one window, the banner keeps saying the method can't settle |
+| **D22** | Snapshot balance reads, the agent holder-filter fix, frontend three-bucket support, and the admin profit view are all done; only the manual-adjustment write feature remains | **You** — build the `BalanceAdjustment` endpoint (mandatory reason, visible audit history, `BigInt` id serialized as a string) when ready | Admins can see profit and all three buckets everywhere now; manual balance correction still has no write path at all. `2427cc7` (2026-11-18) shows the cost: before it, a payout that failed at create stranded its money in RESERVED, with nothing able to move it back. `f9a5a88` (2026-11-20) adds the mirror case: a payout the provider can't confirm now rightly keeps its reservation, but if no terminal callback ever arrives, nothing can release it either |
+| **D29** | Fixed on the frontend as of 2026-11-24: real passwords (admin-entered or generated), `bankCode` sent correctly, and merchant registration moved to `SUPER_ADMIN`/`ADMIN`. One backend gap remains: plain ADMIN gets a 403 from the real `register-merchant`, because `MERCHANT_REGISTRAR_ROLES` is still `[AGENT]` only | **You** — add `ROLE.ADMIN` to `MERCHANT_REGISTRAR_ROLES` (`auth.constant.ts`). SUPER_ADMIN already works (wildcard). *2026-11-29:* decide whether `AGENT` stays in the list; the frontend's decision reads as no. **Frontend:** hide the page from ADMIN until this lands, or ship together | An ADMIN account can open the frontend's Create Merchant page but every submit 403s against the real backend, until this one-line change lands. While `AGENT` stays listed, an agent can still register merchants through the API |
+| **D36** | Self-service change-password and edit-profile don't exist on the backend. The frontend already calls both, against its own mock | **You** — build `POST user/change-password` and `PATCH user/profile`; shapes are in §2.9 and D36, with the 2026-11-29 corrections (422 not 401, an email check that excludes the caller, min 16 for SUPER_ADMIN). **Frontend:** gate the forms until these exist | My Profile's edit-profile and change-password UI work in dev only, against the mock. Against the real backend, every save answers 404 |
 | **D3** | Authorization is **partly** enforced (2026-11-09): `RolesGuard` is registered, so `@Roles()` now gates `register-merchant` (AGENT), `register-agent` (SUPER_ADMIN/ADMIN) and `/super-admin/*` (SUPER_ADMIN), with SUPER_ADMIN passing every `@Roles()`. Since 2026-11-13 (`64bcbdb`) also `merchant/:merchantId/settlement-policy` (SUPER_ADMIN/ADMIN, D32). `@CheckPolicies()` is still a placeholder everywhere else, including the rest of `ConfigMerchantController` | **You** (discussing internally) | Every endpoint without `@Roles()` — including all of balance, transactions, merchant/agent detail and config — is still open to any authenticated user. Must be settled before production |
 | **D10** | ~~`prisma migrate` unusable repo-wide~~ — **fixed**; one item remains | **You** | Decide how to baseline: the dev DB has tables (from `db push`) but no migration history |
 | **D8** | `GET permissions` serves two opposite needs from one URL | **You** + frontend dev | Every signed-in user gets the full admin menu client-side. UI-only, not a data breach |
 | **D21** | Withdrawal read fields now align; create/approve/reject dashboard behavior and approval-mode semantics remain unfinished | **Backend/product** — settle request contract and implement routes; frontend — wait for that contract | The listing can display backend fields, but dashboard writes remain absent or stubs |
 
-> **D17, D18, D19, D23, D24, and D15 are settled.** D22's read side (both backend and frontend) and admin profit view are done; only its manual-adjustment write feature remains open. D21 remains open for withdrawal write behavior and approval semantics. D32 and its frontend half D33 are both settled. D34's frontend half is done; its backend half is open. D25 is settled (2026-11-20). D35 is open on the frontend.
+> **D17, D18, D19, D23, D24, and D15 are settled.** D22's read side (both backend and frontend) and admin profit view are done; only its manual-adjustment write feature remains open. D21 remains open for withdrawal write behavior and approval semantics. D32 and its frontend half D33 are both settled. D34's frontend half is done; its backend half is open. D25 is settled (2026-11-20). D35's go-live gaps and both 2026-11-23 follow-ups are fixed; two small frontend items keep it open (2026-11-29). D29 is fixed on the frontend in full; one backend role-list change keeps it open. D36 (new, 2026-11-24) needs two new backend routes, with three contract corrections (2026-11-29).
 
 ### Settled — no action needed
 
@@ -875,14 +1035,14 @@ Thirty-five entries (D1–D35), each a real defect or ambiguity found while read
 | D16 | Ordering had no tiebreak | Fixed — `createdAt DESC, id DESC` |
 | D17 | Legacy balance-ledger write path: writes escaping their transaction, no advisory locks, wrong `merchantId` in the withdraw callback | **Fixed 2026-10-12** — not ported as originally recommended, but superseded by `@app/balance`'s `reserve()`/`post()`, which solves all three more robustly. Live in the purchase and disbursement paths, verified against fixtures and a nightly snapshot-integrity job. See the write-up for what this does and doesn't finish |
 | D20 | `BaseFee.code` dropped from the config schema | Fixed — `BaseFeeDto.code` derived from the three columns, so the response is unchanged |
-| D27 | No way to create a `Provider` outside development — the migrations insert `INTERNAL` alone and the only other writer refuses to run in production, so base fees, settlement windows and the provider dropdown were all dead for every real partner | **New surface, nothing required of you.** `POST` / `GET /super-admin/provider`. Activating a partner is now an audited call rather than a remembered SQL statement at cutover. *2026-11-20: the frontend's Providers screen (`e8fc4da`) can only re-activate a listed row, not activate a partner that was never configured. That is D35, a frontend fix.* See the write-up |
+| D27 | No way to create a `Provider` outside development — the migrations insert `INTERNAL` alone and the only other writer refuses to run in production, so base fees, settlement windows and the provider dropdown were all dead for every real partner | **New surface, nothing required of you.** `POST` / `GET /super-admin/provider`. Activating a partner is now an audited call rather than a remembered SQL statement at cutover. *2026-11-23: the frontend's Providers screen activates a never-configured partner since `1b0b039` (D35 #1). A retired partner's windows can't be closed afterwards; see "Retiring one" and the 2026-11-23 block.* See the write-up |
 | D30 | Agent-shareholder saves failed the backend's "submitted batch sums to exactly 100" rule | **Fixed on the frontend 2026-11-10** (`b77c1af`). The full set is sent (`N` → `U`), shares are kept at 4 decimals with the remainder on the last row, the total is checked as exactly 100 before submitting, and the mock enforces the same rule. A defect in the delete/add handlers that this fix rewrote was tracked as D31, fixed the next day |
 | D31 | The rewritten agent-shareholder delete handler dropped earlier `D` rows, and the add handler turned `D` rows back into `U` | **Fixed on the frontend 2026-11-11** (`bd0c56f`). The delete handler now carries every existing `D` row through untouched, adding only the newly-deleted one. The add handler only removes the target id from the deleted set and resplits `live + the new row`, leaving other `D` rows alone. The last live shareholder's delete button is now disabled |
 | D28 | Frontend fee-config payloads sent money/percentages as JSON numbers where the backend requires decimal strings | **Fixed on the frontend 2026-11-10** (`5e07d26`). All five DTOs are typed as strings, edits are serialized at 2/4 decimals at the API boundary, percentages display at 4 decimals, and the mock 422s a number. The separate total-rule problem in agent-shareholder saves was D30, fixed in `b77c1af` |
-| D26 | Upstream settlement schedules had no write path — the two MotionPay windows were hardcoded in a seed, and Jatelindo and Teleanjar had none at all | **New surface, nothing required of you.** `POST` / `GET /super-admin/settlement-window` ship the admin write path. A screen for it is worth building when the fee-config screen gets a sibling; until then the rows go in by API call. *2026-11-20: the screen exists (Super Admin > Settlement Windows, `e8fc4da`); its four small fixes are D35.* See the write-up |
+| D26 | Upstream settlement schedules had no write path — the two MotionPay windows were hardcoded in a seed, and Jatelindo and Teleanjar had none at all | **New surface, nothing required of you.** `POST` / `GET /super-admin/settlement-window` ship the admin write path. A screen for it is worth building when the fee-config screen gets a sibling; until then the rows go in by API call. *2026-11-23: the screen exists (Super Admin > Settlement Windows, `e8fc4da`), and D35's four fixes landed in `4b60f52`. Since `f91ce2c` its warnings compare effective periods (D35).* See the write-up |
 | D32 | `MerchantSettlementPolicy` had no controller — the only writer was `registerMerchant`, so a merchant's settlement terms were fixed at registration and `INSTANT` / `FIXED_DELAY` / `SCHEDULED` were unreachable in production | **New surface, and your policy page can leave its mock.** `POST` / `GET /merchant/:merchantId/settlement-policy`, in the config-merchant module rather than super-admin. A new `effectiveFrom` supersedes the terms before it; the same one corrects that row. See the write-up |
 | D33 | The frontend's settlement-policy tab predated D32's contract: one object instead of an array, no `businessDaysOnly` or `effectiveFrom`, no correct-in-place, and the tab was shown to `MERCHANT` | **Fixed on the frontend 2026-11-16** (`1a2bf47`). The POST now sends an array with both required fields, a "Correct" action resends the GET's exact `effectiveFrom` to edit a row in place, the listing splits Current/Upcoming/History and reads `releases`/`deletedAt`, the whole tab is hidden for any role but `adminSuper`, and the mock enforces the same contract. See the write-up |
-| D25 | `POST /super-admin/base-fee` silently dropped `isActive` and accepted unusable triples; `BaseFee` gets no migration | **Fixed on the backend 2026-11-06/09; caller side settled 2026-11-20** (`e8fc4da`). The Super Admin > Base Fees screen sends `isActive` as a JSON boolean and shows the new 422s. The screen has no add path, which is D35. See the write-up |
+| D25 | `POST /super-admin/base-fee` silently dropped `isActive` and accepted unusable triples; `BaseFee` gets no migration | **Fixed on the backend 2026-11-06/09; caller side settled 2026-11-20** (`e8fc4da`). The Super Admin > Base Fees screen sends `isActive` as a JSON boolean and shows the new 422s. Since `4b60f52` it can also add a base fee (D35 #2). See the write-up |
 
 ---
 
@@ -970,14 +1130,15 @@ Consequence for now: `GET permissions` is **deliberately not role-gated**. Gatin
 | Endpoint | Intended roles |
 |---|---|
 | `GET user/profile` | *(any authenticated)* — returns only the caller's own profile |
-| `POST user/admin/register-merchant` | `AGENT` (`MERCHANT_REGISTRAR_ROLES`) |
+| `POST user/admin/register-merchant` | `AGENT` today; **needs `ADMIN` added** (D29 part 3, 2026-11-24). SUPER_ADMIN already passes as a wildcard (`MERCHANT_REGISTRAR_ROLES`) |
 | `POST user/admin/register-agent` | `ADMIN_SUPER`, `ADMIN_AGENT` (`AGENT_ADMIN_ROLES`) |
 | `GET permissions`, `GET permissions/:id` | *(any authenticated)* — see D8 |
 | `agent-detail/*`, `merchant-detail/*` | *(any authenticated)* — pending the role decision |
+| `POST user/change-password`, `PATCH user/profile` | *(any authenticated)* — own account only (rows 65-66, new) |
 
-**Merchants are onboarded by their agent, not by an admin.** The internal team is issued an "AgentInternal" agent account and signs in as an agent to register merchants. That keeps every merchant attached to an agent, which is what the `AgentShareholder` row created during registration depends on.
+**Merchants used to be onboarded only by their agent, not by an admin** — the internal team was issued an "AgentInternal" agent account and signed in as an agent to register merchants, which kept every merchant attached to an agent, the thing the `AgentShareholder` row created during registration depends on. **Decided 2026-11-24 (D29 part 3): ADMIN and SUPER_ADMIN now register merchants too**, from the dashboard directly, no borrowed agent account needed. A merchant registered that way simply gets no `AgentShareholder` row — see below.
 
-Consequence in `registerMerchant`: the `registrarIsAgent` check now normally holds, so the shareholder row is created every time. The check stays because `@Roles()` isn't enforced — without it, a non-agent caller would hit a foreign key violation on `agentId` rather than simply not getting a shareholder row.
+Consequence in `registerMerchant`: the `registrarIsAgent` check holds for an AGENT caller, so the shareholder row is created every time, and fails to find a row for an ADMIN/SUPER_ADMIN caller, so none is created — correct, not a bug (same shape D31's side question already describes for a SUPER_ADMIN-registered merchant). The check stays because without it, a non-agent caller would hit a foreign key violation on `agentId` rather than simply not getting a shareholder row. Now that `@Roles()` is enforced, it is additionally what makes an ADMIN-registrar safe to allow at all: the check runs regardless of what the role guard decided, so widening `MERCHANT_REGISTRAR_ROLES` to include `ADMIN` cannot bypass it.
 
 ### D10 — `prisma migrate` was unusable repo-wide → **fixed**
 
@@ -1806,7 +1967,7 @@ and settlement landing makes it more visible, not less.
 
 ### D25 — `POST /super-admin/base-fee` validated nothing; `BaseFee` gets no migration → **fixed, one request-shape change for you**
 
-> **Settled 2026-11-20 (frontend `e8fc4da`).** The Super Admin > Base Fees screen sends `isActive` as a JSON boolean, and the existing ky error hook shows the `[i].field` 422s. What that screen still lacks is a way to *add* a base fee, which is D35, not this entry.
+> **Settled 2026-11-20 (frontend `e8fc4da`).** The Super Admin > Base Fees screen sends `isActive` as a JSON boolean, and the existing ky error hook shows the `[i].field` 422s. Since `4b60f52` it can also *add* a base fee (D35 #2), and its form's method list uses the same `transactionTypes` rule as the checks below.
 
 Two new endpoints, both `SUPER_ADMIN`-only, and one of them had a bug that made
 its most important field inert.
@@ -2038,6 +2199,15 @@ and writes nothing at all.
 the tombstone. So the pair is activate / retire / reactivate, and the `GET`
 shows which state each one is in.
 
+**Close the provider's settlement windows first** *(added 2026-11-23)*. Retiring
+doesn't touch `UpstreamSettlementWindow`, and `inForceWindowsByMethod` reads
+windows with no provider filter, so a retired partner's window keeps driving
+`FOLLOW_UPSTREAM` on its method. Once the provider is retired, the window upsert
+refuses it (`assertSettlementWindowsAreUsable` → `provider '…' is not
+configured`), so the window can't be closed either until the provider is
+re-activated. The order that works is: close its windows, deactivate its fees,
+retire.
+
 ---
 
 ### D26 — upstream settlement schedules had no write path → **fixed; new endpoints, nothing breaking**
@@ -2182,18 +2352,22 @@ So every save on the merchant fee-config tab and the agent-shareholder tab shoul
 
 ---
 
-### D29 — dashboard registration hardcodes a shared password, and `createAgent` sends the bank name as `bankCode` → **`bankCode` fixed 2026-11-10; password waits on a product decision**
+### D29 — dashboard registration hardcodes a shared password, `createAgent` sends the bank name as `bankCode`, and merchant registration was AGENT-only → **all three fixed; one backend change outstanding (part 3)**
 
-> **Status, 2026-11-10.**
+> **Status, 2026-11-24.**
 >
-> - **Part 2 is fixed** (frontend `c4a0629`). `createAgent()` now sends `bankCode: agentData.bankCode`, the catalogue code that the bank `Select` writes into the hidden form field.
-> - **Part 1 is unchanged.** Both registration calls still send `password: "password123"`.
+> - **Part 2** fixed 2026-11-10 (frontend `c4a0629`). `createAgent()` sends `bankCode: agentData.bankCode`, the catalogue code the bank `Select` writes into the hidden form field.
+> - **Part 1** fixed 2026-11-24. `createAgent()`/`createMerchant()` send a real `password` — typed by the admin or filled by a client-side generate button, never a literal. A one-time modal after creation shows the admin the new account's email and password to copy.
+> - **Part 3 (new, 2026-11-24).** Merchant registration is no longer AGENT-only: the frontend route now grants `SUPER_ADMIN`/`ADMIN` instead of `AGENT`. SUPER_ADMIN needs nothing from you (wildcard). **ADMIN needs `ROLE.ADMIN` added to `MERCHANT_REGISTRAR_ROLES`** — see rows 5 and D9.
+> - *2026-11-29, checked against the code:* parts 1 and 2 work against the real backend. For part 3, `registerMerchant` already skips the shareholder row for a caller with no `config.Agent` row, so ADMIN needs nothing beyond the role list. Since the decision is that agents no longer register merchants, the list should become `[ROLE.ADMIN]` rather than `[ROLE.AGENT, ROLE.ADMIN]`; otherwise an agent can still register one through the API.
 
-Found 2026-11-09, while checking which registration endpoints `RolesGuard` now gates. Pre-existing, not caused by this pull.
+Found 2026-11-09, while checking which registration endpoints `RolesGuard` now gates. Pre-existing, not caused by that pull.
 
-**1. Every dashboard-created account gets `"password123"`.** `createAgent()` (`src/api/agent.api.ts`) and `createMerchant()` (`src/api/merchant.api.ts`) both send `password: "password123"` literally, ignoring any form value. The string ships in the production JS bundle, so anyone who can open dev tools knows the password of every agent and merchant created through the dashboard. Neither the frontend nor the backend has a change-password endpoint (`named-principals.md` §7), so these accounts cannot rotate it either. **The fix is a product decision first:** an admin-entered initial password, a generated one shown once, or an invite/set-password flow. The last needs new backend endpoints. Until then, treat every dashboard-created account as sharing a known credential.
+**1. Every dashboard-created account got `"password123"` — fixed.** `createAgent()` (`src/api/agent.api.ts`) and `createMerchant()` (`src/api/merchant.api.ts`) both sent `password: "password123"` literally, ignoring any form value, and the string shipped in the production JS bundle. Decided: an admin-entered initial password with a generate button (options (a)+(b) from the original three — not (c), which would have needed new backend endpoints). Both calls now send the real submitted value, and a one-time modal shows it to the admin after creation, with a warning it won't be shown again. Still subject to the backend's `@MinLength(8)` on both DTOs — no DTO change.
 
-**2. `createAgent` sends the display name as `bankCode`.** The create-agent form stores the bank's display name in `bankName` and the real code in a hidden `bankCode` field (`manage-agent/index.tsx`), but `createAgent()` sends `bankCode: agentData.bankName`. `bankCode` is `VarChar(10)` with no foreign key (`apps/auth/prisma/schema.prisma`). Of the 95 names in `20261106090000_bank_catalogue`, 60 are longer than 10 characters, so registering an agent with one of those banks should fail at the database. The other 35 (e.g. `BCA`) would store a name where `014` belongs, which breaks any later lookup by code. **Fix:** send `bankCode: agentData.bankCode`. `createMerchant()` already does this correctly.
+**2. `createAgent` sent the display name as `bankCode` — fixed.** The create-agent form stores the bank's display name in `bankName` and the real code in a hidden `bankCode` field (`manage-agent/index.tsx`); it now sends `bankCode: agentData.bankCode`, matching `createMerchant()`.
+
+**3. Merchant registration was AGENT-only; ADMIN and SUPER_ADMIN now register merchants too.** Decision: agents no longer register merchants — ADMIN and SUPER_ADMIN do it directly from the dashboard's Create Merchant screen, replacing the "sign in as the shared AgentInternal account" workaround `named-principals.md` describes. See the new block at the top of this doc, D9's updated prose, and row 5 for the one thing this needs from you (`MERCHANT_REGISTRAR_ROLES` + `ADMIN`). This also settles the question `named-principals.md` §7 raised and left open ("decide whether SUPER_ADMIN belongs in `MERCHANT_REGISTRAR_ROLES` before turning it on") — yes, and ADMIN too.
 
 ---
 
@@ -2281,6 +2455,8 @@ As D30 records, `assertShareholderPercentagesTotal()` checks the batch, not the 
    - Delete one, add another, and confirm the deleted one does not reappear.
 
 **Related backend question, no action implied.** A merchant can legitimately have **no** shareholders: one registered by SUPER_ADMIN has none, and `GET merchant/:id/config` returns `agentShareholders: null`. But an all-`D` batch sums to 0 and is refused, so once a merchant has shareholders they can never be cleared to none through the API. If "no shareholders" should be reachable again, the rule needs an exception for an empty surviving set, and the frontend would then drop its guard. If it should not, nothing more is needed: since `bd0c56f` the frontend disables the delete button on the last live shareholder (tooltip "A merchant must keep at least one shareholder"), so it never sends an all-`D` batch. **Still unanswered.**
+
+**Update 2026-11-24 (D29 part 3):** the no-shareholder case above stops being a SUPER_ADMIN-only corner case. ADMIN now registers merchants too, through the exact same `registrarIsAgent` path, so every merchant an ADMIN registers has no shareholder from day one, same as a SUPER_ADMIN-registered one always did. Makes this question more worth answering, doesn't change the answer either way.
 
 ---
 
@@ -2620,7 +2796,15 @@ It is latent: the only UAT merchant with both shapes (merchant 28) has no purcha
 
 ---
 
-### D35 — the Super Admin screens can't bring a partner live in production → **open: frontend only**
+### D35 — the Super Admin screens can't bring a partner live in production → **items 1–4 fixed on the frontend; two small frontend items open (5, 6)**
+
+> **Status 2026-11-29** (frontend `cdb3dcb`, checked against the code):
+> - items 1 and 2 are fixed (`1b0b039`, `4b60f52`);
+> - item 3 is fixed: its pre-save warning compares effective periods since `f91ce2c`;
+> - item 4 is fixed (`72b523f`);
+> - items 5 and 6 are new this pass: the provider list lacks `SBI`/`NOBU`, and the overlap banner counts overlaps that have already ended.
+>
+> A partner can be brought live in production from the UI alone.
 
 Found 2026-11-20, comparing frontend `e8fc4da` with `apps/dashboard/src/super-admin` at `9ea132f`.
 - Every call the five screens make matches its DTO and service.
@@ -2639,6 +2823,7 @@ Found 2026-11-20, comparing frontend `e8fc4da` with `apps/dashboard/src/super-ad
   - every provider dropdown (`common/div?div=PROVIDER`) is empty;
   - the base-fee and window POSTs answer 422 `provider '…' is not configured`.
 - Fix: an "Activate provider" control that offers the `ProviderNameEnum` names not already listed (`MOTIONPAY`, `TELEANJAR` and `JATELINDO` today). No endpoint lists the enum, so the frontend keeps a copy.
+- ✅ **Fixed in `1b0b039`:** Activate New Provider, offering `ACTIVATABLE_PROVIDER_NAMES` (the enum minus `INTERNAL`) less the names the GET returns, behind a confirm.
 
 **2. Base fees (row 56).**
 - The screen edits returned rows only. Production has none, so nothing can be configured, including `INTERNAL`'s `TRANSFERBANK` + `TOPUP` fee, which top-ups use.
@@ -2651,17 +2836,89 @@ Found 2026-11-20, comparing frontend `e8fc4da` with `apps/dashboard/src/super-ad
 
   It should catch an existing triple on the client, because the POST upserts.
 - Also: `upsertBaseFee()`'s update writes `deletedAt: null`, so saving any edit to a soft-deleted row restores it. The screen should say so before saving.
+- ✅ **Fixed in `4b60f52`:** the form is built exactly as above.
+  - It warns live when the triple already exists, and says when that row is soft-deleted.
+  - Saving an edited deleted row from the table asks first, naming how many rows will be restored.
+- Two small frontend follow-ups, not blocking:
+  - a retired provider's rows are listed but every write for them is refused, so the screen should lock them;
+  - a successful Add refetches and drops any unsaved table edits.
 
 **3. Settlement windows (row 61), small:**
 
-- the label `Input` upper-cases with CSS `textTransform`, not its value, so `daily` displays as `DAILY` and fails `WINDOW_LABEL_PATTERN`;
-- Correct omits `timezone`, and the update writes `timezone ?? SETTLEMENT_TIMEZONE`. This is latent, because every row is `Asia/Jakarta`;
-- the multi-window warning appears only after saving, while row 61 asks for one before;
-- closing a purchase method's only in-force window stops `FOLLOW_UPSTREAM` settlement on it without any error, and the Close confirm doesn't say so.
+- the label `Input` upper-cases with CSS `textTransform`, not its value, so `daily` displays as `DAILY` and fails `WINDOW_LABEL_PATTERN`. ✅ **Fixed in `4b60f52`** (a form `normalize`);
+- Correct omits `timezone`, and the update writes `timezone ?? SETTLEMENT_TIMEZONE`. This is latent, because every row is `Asia/Jakarta`. ✅ **Fixed in `4b60f52`**: Correct and Replace's new entry resend the target row's own `timezone`;
+- the multi-window warning appears only after saving, while row 61 asks for one before. ⚠️ **Half done in `4b60f52`.**
+  - The modal now warns live, but only when the draft and another window on the method are both in force today.
+  - `inForceWindowsByMethod(now)` runs on every tick, so a future-dated draft beside an open-ended window on the same method still saves unwarned. That is how a partner switch on a date is entered, and the method stops settling from its start date if the old window isn't closed too.
+  - The table banner has the same blind spot.
+  - Fix: compare effective periods, not "in force now". Replace stays clear, because its closing entry ends the old row at the new row's `effectiveFrom`.
+  - ✅ **Fixed in `f91ce2c`:** `effectivePeriodsOverlap()` is your half-open test, applied to the draft and to every pair in the banner, naming the date a future conflict starts. See item 6 for the one gap it left;
+- closing a purchase method's only in-force window stops `FOLLOW_UPSTREAM` settlement on it without any error, and the Close confirm doesn't say so. ✅ **Fixed in `4b60f52`**: the confirm adds a line exactly when the row is that method's only in-force window. Since `f91ce2c` it names an upcoming window's start date when one exists.
   - `runsFor` fans `'*'` out only over methods that have a window.
   - `mostRecentDueAt` returns null when there is no window.
 
-**Nothing for the backend.** One optional idea, not a defect: an endpoint that lists `ProviderNameEnum` would spare the frontend its copy of the names.
+**4. Retiring a provider and its windows (row 59), small — added 2026-11-23, from `fcb2605`.**
+- The retire confirm now says retiring doesn't close the partner's windows, which is true. But it says to close them "separately on Settlement Windows", which only works *before* retiring.
+- After a retire, `assertSettlementWindowsAreUsable()` → `loadProviderCatalogue()` doesn't know the provider (`deletedAt: null`), so Close, Correct and Replace all answer `[0].providerName: provider 'X' is not configured`. Recovery is re-activate, close, retire again.
+- Fix: say close the windows first, and on Settlement Windows lock the rows of a provider missing from `common/div?div=PROVIDER`, with a hint to re-activate it.
+- ✅ **Fixed in `72b523f`**, exactly as above. The confirm also names how many windows are in force.
+  - Two small edges: while the provider list is still loading, every row reads as retired; and upcoming windows aren't counted in the confirm, though they become just as unclosable.
+
+**5. The provider list is missing `SBI` and `NOBU` (row 58), small — added 2026-11-29, from `7bd58d8`/`79ed2bf`.**
+- `ProviderNameEnum` now has six names. The frontend's `ACTIVATABLE_PROVIDER_NAMES` has the three commercial ones from before, so neither new provider can be activated from the screen.
+- Neither is ready for traffic:
+  - **SBI:** `SBI_BASE_URL` is empty, there is no status checker and no fake, and the signature isn't reproduced yet (`docs/upstream/sbi.md` §6).
+  - **NOBU:** `PurchaseQrisService.route()` doesn't route to it.
+
+  So the frontend will add both, marked as not yet integrated.
+- This is the copy drifting that the first optional idea below exists to prevent.
+
+**6. The overlap banner counts overlaps that have already ended (row 61), small — added 2026-11-29, from `f91ce2c`.**
+- `overlapStartByMethod` keeps any pair whose effective periods ever overlapped. After an admin resolves a clash by closing one window (`effectiveTo` = now), the pair still overlapped in the past, so the banner keeps its present-tense "can't settle" warning for good.
+- Fix: drop a pair once `min(aEnd, bEnd) <= now`.
+
+**Nothing for the backend.** Two optional ideas, not defects:
+- an endpoint that lists `ProviderNameEnum` would spare the frontend its copy of the names (item 5 is the first time it drifted);
+- `assertProvidersCanRetire()` could refuse a provider that still has an in-force or upcoming window, as it already does for active base fees. That would make item 4's ordering the backend's error message (2026-11-23 block).
+
+---
+
+### D36 — self-service change-password and edit-profile: no such route exists yet → **new endpoints, frontend mocks the contract below**
+
+`named-principals.md` §7: "Rotation. The password-change API is still needed:
+'change my own password' requiring the current one, and a SUPER_ADMIN-only
+'reset someone else's' that forces a change on next login. There is no
+password endpoint in the dashboard today." The SUPER_ADMIN-reset half shipped
+as row 55 (`e8fc4da`). This is the other half, plus a matching profile-edit
+endpoint — both self-service, both scoped to the caller's own row.
+
+Found/decided 2026-11-24, while answering D29's password question. Row 4
+(`GET user/profile`) is the only user-profile route today; My Profile's edit
+and change-password forms have existed in the frontend's source since
+`0021acb` (2026-11-16) but stayed hidden behind `SHOW_PROFILE_EDIT` /
+`SHOW_CHANGE_PASSWORD` flags for exactly this reason. Both flags are gone now —
+the frontend calls both routes unconditionally, against its own mock
+(`fake/profile.fake.ts`), so the UI is live in dev without you.
+
+**1. `POST user/change-password`.** Body `ChangePasswordDto { currentPassword: string, newPassword: string (min 8) }`. Verify `currentPassword` against the caller's own password hash — this is the one check the mock does **not** do (same convention as login, "password is ignored, any value works" — fine for a dev mock, wrong for the real route). 401 on a mismatch. On success, hash and store `newPassword` on that same row. No session invalidation behaviour is specified by the frontend either way; your call.
+
+**2. `PATCH user/profile`.** Body `UpdateProfileDto { name: string, email: string }`, returning the same `ProfileDto` shape row 4 already returns (so the frontend's existing read model and query-invalidate-on-save both just work). Two writes:
+- `email` → `User.email`. Reuse `@EmailUnique()`, excluding the caller's own row (the validator already needs this shape for registration; confirm it supports an exclusion before reusing it verbatim for an update).
+- `name` is **one wire field**, mapped to whichever column is that caller's own display name — the frontend does not know or care which: `AdminDetail.fullname` / `AgentDetail.fullname` for ADMIN/SUPER_ADMIN/AGENT, `MerchantDetail.businessName` for MERCHANT. Same per-role split `ProfileDto`'s read side already has (row 4), just mirrored onto the write.
+
+**Not in scope for this endpoint:** phone, address, bank details, NPWP/NIK — those stay on their existing admin-facing update routes (rows 10/14, `patchAgent`/`patchMerchant`). This is self-service identity only: your own login email, and your own display name.
+
+**Nothing for the backend to design here** — the contract above is the whole of it, and the frontend is already built and tested against a mock implementing exactly these two shapes (see §2.9, rows 65-66).
+
+**Corrections, 2026-11-29** (checked against the code; these override the text above where they differ):
+- **A wrong `currentPassword` is a 422, not a 401.**
+  - The frontend's ky hook (`src/utils/ky/hooks.ts`) treats every 401 as an ended session and sends the user to the login page, so a mistyped old password would log them out.
+  - Answer `ApiError.validationFailed({ currentPassword: 'does not match' })`. The existing hook shows `error.fields` as a toast.
+  - The frontend will make its mock reject a wrong value the same way, since it currently accepts any.
+- **The email check needs an exclusion.** `EmailUniqueValidator.validate()` runs `user.findFirst({ where: { email } })` and passes only when nothing matches. It has no exclusion, and the form always sends `email`, changed or not. So check in the service, ignoring the caller's own row, or add an exclusion-aware variant.
+- **Minimum length.** `newPassword (min 8)` is the registration minimum. `ResetPasswordDto` is `@MinLength(16)`, and `named-principals.md` §5.2 requires 16 in production for the named principals. Use 16, at least when the caller is SUPER_ADMIN. The frontend's field rule follows whatever you choose.
+- **Not an issue:** the JWT carries `userId`, `profileId` and `role` (`AuthInfoDto`), not the email. An email change doesn't affect the current session; the next login uses the new email.
+- **Frontend side, decided:** the forms stay shown unconditionally, no gate put back - against the real backend every Save and password change answers 404 until these two routes exist. Accepted for now rather than hidden again, since building them is the next step.
 
 ---
 
