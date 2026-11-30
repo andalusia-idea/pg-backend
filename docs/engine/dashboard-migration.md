@@ -62,7 +62,7 @@ Both creates answer 201 with the new row in `data`, in the listing's shape.
 - **An agent's withdrawal, and any USDT withdrawal:** no fee, and the provider is recorded as INTERNAL. The schema has nowhere to configure one: `MerchantFee` is per merchant, and there is no USDT payment method to hang a base fee on.
 - **No fee configured is a 422 `FEE_NOT_CONFIGURED`** naming the rail, never a silent zero. So is a rail configured for two providers.
 - **How it splits:** by the rule `apps/config`'s calculators use. Each cut is rounded half-up to the cent before the net is taken, so `netNominal` always equals `nominal` minus (top-up) or plus (withdrawal) the stored fee rows. The shareholders' rounding residual goes to the largest share, so the agent legs add up to the agent cut exactly.
-- **Setup a top-up needs, in any environment:** a super admin adds the INTERNAL / TRANSFERBANK / TOPUP base fee (Super Admin › Base Fees), then gives each merchant a fee on it (the merchant's provider tab). Neither exists in production yet. The dev seed has both, for merchant1 and merchant2.
+- **Setup a top-up needs, in any environment:** a super admin adds the INTERNAL / TRANSFERBANK / TOPUP base fee (Super Admin › Base Fees), then gives each merchant a fee on it (the merchant's provider tab). Neither exists in production yet. The dev seed has both for merchant1 and merchant2, but at zero, so a dev top-up carries no fee until an admin sets one.
 
 **For the frontend.** None of these calls worked before, so nothing that worked breaks:
 1. **Withdrawal create:**
@@ -92,7 +92,7 @@ Both creates answer 201 with the new row in `data`, in the listing's shape.
 
 **Verified:**
 - `tsc` is clean on `apps/dashboard`, and ESLint and Prettier are clean on every changed file.
-- `apps/transaction` and `apps/settlement` show the same type errors with and without this change: `@nestjs/schedule` is not installed locally, and `motionpay-qris.manual.controller.ts:108` has its own error.
+- `apps/transaction` and `apps/settlement` show the same type errors with and without this change: `@nestjs/schedule` is missing from the local `node_modules` (it is declared in `package.json`, so `npm install` restores it), and `motionpay-qris.manual.controller.ts:108` has its own error.
 - New specs, 47 tests:
   - `fee-split` (13);
   - `balance-movement` (7), each movement also run through the real `BalanceService.post()` validation;
@@ -101,13 +101,45 @@ Both creates answer 201 with the new row in `data`, in the listing's shape.
   - `request-dto` (8), through the app's real validation pipe, including the frontend's current withdrawal body;
   - `transaction-wiring` (1), which compiles the two modules as the app wires them.
 - The dashboard has 8 suites and 68 tests; with `libs/balance` and the disbursement specs, 11 suites and 99 tests, all passing.
-- **Not run against a database.** No UAT spec was added: `merchant-onboard.spec.ts` asserts merchant4 has no fee rows, so the fee setup a top-up needs would collide with it. To check on the local stack, in order:
-  1. As the super admin, add the INTERNAL / TRANSFERBANK / TOPUP base fee, and a merchant fee on it for one merchant.
-  2. As that merchant, `POST transactions/topup` with `{"nominal":"100000"}`. Expect PENDING, and `GET balance/merchant/:id` unchanged.
-  3. As an admin, approve it. AVAILABLE rises by its `netNominal`. Approving again is a 409.
-  4. As the merchant, create a TRANSFERBANK withdrawal. AVAILABLE falls and RESERVED rises, both by its `netNominal`.
-  5. Reject it: both buckets return. Create another and approve it `MANUAL`: RESERVED returns, and INTERNAL rises by the internal fee.
-  6. A withdrawal for more than AVAILABLE is a 422, and no row appears in the list.
+- **Run live on 2026-11-30, against a real database: 61 of 61 checks passed.**
+  - **The setup:**
+    - the dashboard was built from this code (`nest build dashboard`) and run on the local Postgres and Redis containers;
+    - it ran against a throwaway database, `b4b7_check`, built from every migration and the auth, config and transaction dev seeds;
+    - approvals ran as an ADMIN registered for the run, not as the super admin.
+  - **Checked, each against `BalanceSnapshot` read before and after:**
+    - **Roles:** an AGENT or the super admin creating a top-up, an ADMIN creating a withdrawal, a MERCHANT approving, and an AGENT rejecting all get a 403.
+    - **Top-up create:**
+      - merchant2's fee was set through `POST merchant/:id/provider`: 1,000 internal plus 0.5% to agents;
+      - a 100,000 top-up came out at a net of 98,500, with the agent cut split 50 / 300 / 150 (10 / 60 / 30%);
+      - no balance moved on create;
+      - a number for `nominal`, and merchant4, which has no fee, each get a 422.
+    - **Approve:** it credits exactly those amounts. Two approvals sent at the same instant got one 201 and one 409, and credited once.
+    - **Reject:** CANCELLED, with nothing moved. An odd amount, 12,345.67, adds back to the cent.
+    - **Withdrawal create:** 50,000 reserves 51,900 (1,200 provider, 600 internal, 100 agent), routed to MOTIONPAY.
+    - **Withdrawal outcomes:**
+      - a rejection returns the reservation;
+      - a `MANUAL` approval takes it out of RESERVED and credits the house 600 and the agents 10 / 60 / 30;
+      - `API` gets a 422 and leaves the withdrawal PENDING;
+      - a second approval gets a 409.
+    - **Short of AVAILABLE:**
+      - a 422, with no row written and nothing moved;
+      - an agent holding 1,180 sent two USDT withdrawals of 1,000 at the same instant: one reserved and one was refused.
+    - **Bad bodies:** the frontend's current withdrawal body, a USDT withdrawal with a bank code, an e-wallet or unknown bank, and a malformed account number each get a 422 naming the field.
+    - **Lists:**
+      - merchant2 sees only its own top-ups;
+      - agent3 sees its own withdrawals and merchant2's;
+      - merchant4 sees neither.
+    - **Ledger:**
+      - every snapshot equals the sum of its entries, and none is negative;
+      - `GET balance/merchant/:id` matches the database;
+      - there is an audit row per action, and the entries are attributed to the admin.
+    - **Regression:** 30 existing GET routes, called as the super admin, a merchant and an agent, still answer 200.
+    - **Server log:** no 5xx and no crash.
+  - **Also confirmed:**
+    - the transaction dev seed posts its fixtures through `BalanceService` with `apps/transaction`'s own client, so the `libs/balance` type change holds for the existing callers at runtime, not only at compile time;
+    - `totalFeeCut` is too large, as raised above: the first top-up showed 100,000.00 for 1,500.00 of fees.
+  - **For anyone running it locally:** `superadmin@pg.id` and `agentinternal@pg.id` are created with no password. Their first login uses `INITIAL_SUPER_ADMIN_PASSWORD` or `INITIAL_AGENT_INTERNAL_PASSWORD` from the dashboard's environment (`named-principals.md`). `.env.example` has both keys, but a personal `apps/dashboard/.env.local` copied from an older example may not, so add them there before signing in on a fresh database.
+  - **No UAT spec was added.** `merchant-onboard.spec.ts` asserts merchant4 has no fee rows, so the fee setup a top-up needs would collide with it.
 
 ---
 

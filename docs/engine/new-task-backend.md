@@ -4,6 +4,7 @@
 
 **Progress:**
 - **Done 2026-11-30:** B1–B7, checked against frontend `9d15eaf`. B7 is done for `MANUAL` approval; `API` approval became a task of its own, B31.
+- **Verified live, 2026-11-30:** B4–B7 ran against a real database (a throwaway copy built from every migration and the dev seeds). 61 of 61 checks passed, including two approvals at the same instant, and 30 existing routes still answer. The full list is in `dashboard-migration.md`'s 2026-11-30 (second change) block.
 - **Deferred:** B13, file upload, as decided on 2026-11-30.
 - **Remaining:** 23 of the 31 tasks are open.
 
@@ -228,8 +229,9 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 > - **Differences from the plan below:**
 >   - `nominal` is a decimal string (§4.1), so the frontend's number is a 422 until it sends a string.
 >   - Each cut is rounded before the net is taken, and the shareholders' rounding residual goes to the largest share. So the stored amounts always add up to the cent, which `apps/config`'s calculators don't guarantee.
-> - **Setup it needs:** the INTERNAL / TRANSFERBANK / TOPUP base fee (Super Admin › Base Fees), and a merchant fee on it per merchant. Production has neither yet; the dev seed has both for merchant1 and merchant2.
+> - **Setup it needs:** the INTERNAL / TRANSFERBANK / TOPUP base fee (Super Admin › Base Fees), and a merchant fee on it per merchant. Production has neither yet. The dev seed has both for merchant1 and merchant2, but at zero fees.
 > - **Tests:** `fee-split.spec.ts` (13), the create cases in `topup.service.spec.ts`, and `request-dto.spec.ts`.
+> - **Verified live (2026-11-30):** 100,000 with a 1,000 internal fee and a 0.5% agent fee came out at a net of 98,500, with agent rows of 50 / 300 / 150 and no balance moved. A JSON number for `nominal`, and a merchant with no top-up fee, each got a 422.
 
 - **Frontend:** `createTransactionTopUp()` in `src/api/transaction-top-up.api.ts:6`, from the Top-up page's create form, open to every role.
 - **Contract the frontend sends:** `CreateTopUp = { userId: number, receiptImage: string, nominal: number }`.
@@ -259,6 +261,7 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 > - **Recorded:** a `TransactionAudit` row (`source: 'admin'`); the admin is `updatedBy` on the row and `createdBy` on the entries.
 > - **Tests:** the approve and reject cases in `topup.service.spec.ts`, and `balance-movement.spec.ts`, which runs `TOPUP_APPROVED` through the real ledger validation.
 > - **For the frontend:** show both buttons on PENDING rows only. The SUCCESS row's reject and the FAILED row's approve answer 409.
+> - **Verified live (2026-11-30):** an approval credited the merchant +98,500, the house +1,000 and the agents +50 / +300 / +150. Two approvals sent at the same instant got one 201 and one 409, and credited once. A rejection moved nothing; an unknown id got a 404.
 
 - **Frontend:** `approveTransactionTopUp()` / `rejectTransactionTopUp()` in `src/api/transaction-top-up.api.ts:12,18`. The buttons are admin-only.
 - **Contract:** `StatusTopUp = { topupId: number }` for both.
@@ -287,6 +290,11 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 > - **Differences from the plan below:**
 >   - `accountHolderName` is optional and not checked against the bank.
 >   - Both creates answer 201 with the new row in `data`.
+> - **Verified live (2026-11-30):**
+>   - 50,000 reserved 51,900, routed to MOTIONPAY, and moved AVAILABLE and RESERVED by exactly that;
+>   - more than AVAILABLE got a 422 with no row written;
+>   - an agent's two USDT withdrawals sent at the same instant, worth more than its balance together: one reserved, one refused;
+>   - each bad body got a 422 naming its field.
 
 - **Frontend:** `createTransactionWithdrawal()` in `src/api/transaction-withdrawal.api.ts:6`, from the Withdrawal page's bank and USDT tabs, for merchants and agents.
 - **Contract the frontend sends today:** `CreateWithdrawal = { userId: number, nominal: number, withdrawMethod: "BANK" | "USDT", bankName?: string, accountNumber?: string }`. That is provisional (D21).
@@ -322,6 +330,12 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 > - **No reservation:** a withdrawal with no `PAYOUT_RESERVED` entry is a 409. Only a row from before this flow could lack one, and correcting it needs B12.
 > - **Tests:** the approve and reject cases in `withdraw.service.spec.ts`, and `balance-movement.spec.ts`.
 > - **For the frontend:** disable "Approve via API" on every row, not only USDT rows.
+> - **Verified live (2026-11-30):**
+>   - a rejection returned all 51,900;
+>   - a `MANUAL` approval took it out of RESERVED and credited the house 600 and the agents 10 / 60 / 30;
+>   - `API` got a 422 and left the withdrawal PENDING;
+>   - a second approval got a 409;
+>   - afterwards, every balance snapshot still equalled the sum of its ledger entries.
 
 - **Frontend:** `approveTransactionWithdrawal()` / `rejectTransactionWithdrawal()` (`src/api/transaction-withdrawal.api.ts:12,18`), admin-only buttons.
 - **Contract:**
