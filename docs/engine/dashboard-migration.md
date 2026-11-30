@@ -6,6 +6,62 @@ Source of truth for "what to migrate" is the frontend's own API client layer at 
 
 ---
 
+## Update — 2026-11-30 post-push comparison (frontend side)
+
+This pass compares backend `19af703` with frontend `9d15eaf`, after the push. The backend side covers B1–B3 (`9201475`) and B4–B7 (`ca09b82`), with their docs. The frontend's tracker, `PG-Dashboard`'s `new-task.md`, was rewritten from this comparison: work still to do comes first, and finished work is in Done.
+
+**What was compared:**
+- every frontend call against every `apps/dashboard` route, regenerated from both codebases;
+- the pages that call the six routes B4–B7 changed, against those routes' services and DTOs;
+- `docs/batch/*.md`: unchanged since `a48f9a5`, with nothing new for the frontend;
+- `new-task-backend.md`'s open tasks, for which ones have a frontend side.
+
+**The API picture is what the B4–B7 block below predicted:**
+
+| | Count |
+|---|---|
+| Frontend calls to the backend | 66 |
+| ✅ Route exists and works | 53 |
+| 🟡 Stub: answers success, does nothing | 7 (rows 42–48: B8, B9) |
+| ❌ No route | 6 (4 reconciliation, out of scope per D5; rows 65–66, B11) |
+| Backend route nothing calls | 1 (`GET merchant/:merchantId/interval`) |
+
+**The frontend hasn't switched to B4–B7 yet.** Nothing changed on it since `9d15eaf`. Against `19af703` today:
+- **creates:** top-up create and withdrawal create answer 422, because `nominal` is a number and the withdrawal body is pre-D21;
+- **top-up buttons:** Reject on a SUCCESS top-up, and Approve on a FAILED one, answer 409;
+- **API approval:** "Approve via API" on a bank withdrawal answers 422.
+
+Nothing wrong is written in any of these cases. The frontend's To do #1–#5 cover them, together with two mock bugs.
+
+**Found in this comparison:**
+1. **The six B9 stubs show a success toast.** The admin sees "Callback resent to provider!", "Status refreshed!" or "Merchant notified!", and believes, for example, that a merchant was notified when nothing was sent.
+   - **Frontend:** To do #6, to disable the buttons, or warn as Settle does since `1ad92ba`.
+   - **Backend:** recorded under B9.
+2. **The New Password minimum is 8 for every role,** in the frontend's form and mock, while D36 and B11 require 16 for SUPER_ADMIN.
+   - **Frontend:** Optional H.
+   - **Backend:** recorded under B11.
+3. **Two places still asked the frontend to hide the My Profile forms:** D36's row in §5's Open table, and B11 in `new-task-backend.md`. D36's own write-up records the 2026-11-29 decision to keep them shown. Both are corrected.
+4. **Backend tasks with a frontend side were missing from the frontend tracker.** They are now in its Waiting section:
+   - B8, the Settle button's future;
+   - B17, `permissions/me`;
+   - B20, hiding the Reconciliation page, not agreed yet;
+   - B24, the provider names;
+   - B25, the retire guard;
+   - B28, the notification bell;
+   - B29, business days.
+5. **Stale comments:** `src/api/transaction-withdrawal.type.ts` still says withdrawal approval is a stub. This is folded into the frontend's To do #1.
+
+**Unchanged:**
+- every B4–B7 behaviour recorded in the block below;
+- the D31, D33 and D34 questions, and D36 (B11 is still the next task);
+- the frontend's Optional A–G.
+
+**No backend code changed in this pass.** Only the docs did:
+- this block, and D36's row;
+- in `new-task-backend.md`: the header, Progress, B9, B11 and B20.
+
+---
+
 ## Update — 2026-11-30 backend (second change): top-ups and withdrawals write for real
 
 The next tasks of [new-task-backend.md](new-task-backend.md), B4–B7. Before this, top-up create, approve and reject and withdrawal create had no route at all, and withdrawal approve and reject were stubs. Now all six write rows and move balances, except withdrawal approval by `API`, which is refused. This settles D21. **B13 (file upload) is deferred to a future release, as decided:** `receiptImage` stays a free string.
@@ -1192,7 +1248,7 @@ Thirty-six entries (D1–D36), each a real defect or ambiguity found while readi
 | **D34** | Settlement doesn't honour a method's own policy while the merchant's `'*'` policy is `INSTANT`/`FIXED_DELAY`/`SCHEDULED` (build-order 10b), and it settles purchase methods only | **You:** fix the wildcard claim, either by skipping methods with their own policy or by fanning every mode out per method, and decide whether the policy POST should refuse non-purchase methods. **Frontend:** done (`d35773d`) — the tab warns, offers purchase methods only, and the `INSTANT` hint is fixed; remove the warning once your fix lands | A `'*'` `INSTANT` merchant with a `QRIS` delay is paid for QRIS within ten minutes: the early payout the design exists to prevent. Latent, because no merchant with that shape has purchases yet |
 | **D35** | The Super Admin screens can bring a partner live in production since `1b0b039`/`4b60f52`, and the retire-order and future-dated-overlap follow-ups are fixed (`72b523f`, `f91ce2c`). Two small items remain (2026-11-29): the provider list lacks `SBI`/`NOBU`, and the overlap banner counts overlaps that have already ended | **Frontend.** Add both names to `ACTIVATABLE_PROVIDER_NAMES`, marked as not yet integrated; drop overlaps whose end has passed. **You, optional:** a provider-list endpoint; refuse retire while in-force windows remain (2026-11-23 block) | Neither new provider can be activated from the screen. After a clash is fixed by closing one window, the banner keeps saying the method can't settle |
 | **D22** | Snapshot balance reads, the agent holder-filter fix, frontend three-bucket support, and the admin profit view are all done. Since 2026-11-30 the dashboard also posts top-up and withdrawal movements through `@app/balance`. Only the manual-adjustment write feature remains | **You** — build the `BalanceAdjustment` endpoint (mandatory reason, visible audit history, `BigInt` id serialized as a string) when ready | Admins can see profit and all three buckets everywhere now; manual balance correction still has no write path at all. `2427cc7` (2026-11-18) shows the cost: before it, a payout that failed at create stranded its money in RESERVED, with nothing able to move it back. `f9a5a88` (2026-11-20) adds the mirror case: a payout the provider can't confirm now rightly keeps its reservation, but if no terminal callback ever arrives, nothing can release it either |
-| **D36** | Self-service change-password and edit-profile don't exist on the backend. The frontend already calls both, against its own mock | **You** — build `POST user/change-password` and `PATCH user/profile`; shapes are in §2.9 and D36, with the 2026-11-29 corrections (422 not 401, an email check that excludes the caller, min 16 for SUPER_ADMIN). **Frontend:** gate the forms until these exist | My Profile's edit-profile and change-password UI work in dev only, against the mock. Against the real backend, every save answers 404 |
+| **D36** | Self-service change-password and edit-profile don't exist on the backend. The frontend already calls both, against its own mock | **You** — build `POST user/change-password` and `PATCH user/profile`; shapes are in §2.9 and D36, with the 2026-11-29 corrections (422 not 401, an email check that excludes the caller, min 16 for SUPER_ADMIN). **Frontend:** decided 2026-11-29 to keep the forms shown, not gated; it will raise the SUPER_ADMIN minimum to 16 (its Optional H, 2026-11-30) | My Profile's edit-profile and change-password UI work in dev only, against the mock. Against the real backend, every save answers 404 |
 | **D10** | ~~`prisma migrate` unusable repo-wide~~ — **fixed**; one item remains | **You** | Decide how to baseline: the dev DB has tables (from `db push`) but no migration history |
 | **D8** | `GET permissions` serves two opposite needs from one URL | **You** + frontend dev | Every signed-in user gets the full admin menu client-side. UI-only, not a data breach |
 

@@ -1,9 +1,14 @@
 # Backend Tasks for a Complete Dashboard Integration
 
-**As of:** 2026-11-29 · **Backend:** `pg-backend` `79ed2bf` (with `dashboard-migration.md` still uncommitted) · **Frontend:** `PG-Dashboard` `cdb3dcb`
+**As of:** 2026-11-30 · **Backend:** `pg-backend` `19af703` · **Frontend:** `PG-Dashboard` `9d15eaf`
 
 **Progress:**
 - **Done 2026-11-30:** B1–B7, checked against frontend `9d15eaf`. B7 is done for `MANUAL` approval; `API` approval became a task of its own, B31.
+- **Committed and pushed:** B1–B3 in `9201475`, B4–B7 in `ca09b82`.
+- **Re-checked after the push (2026-11-30), backend `19af703` against frontend `9d15eaf`:**
+  - every frontend call was matched again, with the same result as the Summary below;
+  - the frontend hasn't switched to B4–B7 yet. Its open items are in `PG-Dashboard`'s `new-task.md`: To do #1–#5 for top-ups and withdrawals, and To do #6 for B9's buttons;
+  - B9 and B11 have new frontend notes below.
 - **Verified live, 2026-11-30:** B4–B7 ran against a real database (a throwaway copy built from every migration and the dev seeds). 61 of 61 checks passed, including two approvals at the same instant, and 30 existing routes still answer. The full list is in `dashboard-migration.md`'s 2026-11-30 (second change) block.
 - **Deferred:** B13, file upload, as decided on 2026-11-30.
 - **Remaining:** 23 of the 31 tasks are open.
@@ -371,6 +376,7 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 - **Frontend:** the admin action buttons on the Purchase and Disbursement lists (`src/api/transaction-purchase.api.ts:20–32`, `transaction-disbursement.api.ts:20–32`).
 - **Contract:** `{ purchaseId: string }` / `{ disbursementId: string }`.
 - **Today:** all six answer success and do nothing (rows 42–47; `purchase.service.ts`, `disbursement.service.ts`).
+- **What the admin sees (2026-11-30):** a success toast ("Callback resent to provider!", "Status refreshed!", "Merchant notified!"), so an admin believes a merchant was notified when nothing was sent. The frontend will disable the buttons, or warn as Settle does, until this lands (its To do #6). Tell the frontend when each action is real, or removed.
 - **Build:** these act on provider and merchant integrations that live in `apps/transaction`. Expose them there, or in a shared lib the dashboard can call. The dashboard has no TCP client.
   - **`refresh-status`:** ask the provider for the current status, and apply it through the same code path as a callback. For payouts this is B10's status inquiry.
   - **`resend-callback`:** re-run our processing of the provider's last callback. Define what that means per provider, or drop it if `refresh-status` covers it.
@@ -394,7 +400,8 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 
 - **Frontend:**
   - `changeMyPassword()` and `updateMyProfile()` (`src/api/user.api.ts:11,15`), on My Profile.
-  - The frontend currently shows these forms unconditionally (`cdb3dcb`), so against the real backend they answer 404. The frontend is asked to gate them until this lands.
+  - The frontend shows these forms unconditionally (`cdb3dcb`), so against the real backend they answer 404. **Decided 2026-11-29: they stay shown, not gated,** since this is the next task.
+  - **The minimum length (2026-11-30):** the frontend's New Password rule is 8 for every role, in the form and the mock. Raising it to 16 for SUPER_ADMIN is the frontend's Optional H. Until it does, the 422 below is what SUPER_ADMIN sees.
 - **Contract:**
   - `POST user/change-password`: `{ currentPassword: string, newPassword: string }`. Success is `ResponseDto<null>`.
   - `PATCH user/profile`: `{ name: string, email: string }`. It returns the same `ProfileDto` as `GET user/profile`.
@@ -511,7 +518,7 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 ### B20. Reconciliation (D5): the four calls the frontend makes
 
 - **Frontend:** `GET reconciliation/recon`, `GET reconciliation/unrecon`, `GET reconciliation/calculate` and `POST reconciliation/file-upload/csv` (`src/api/reconciliation.api.ts`), on Transaction > Reconciliation. That page is visible to SUPER_ADMIN and ADMIN today, and every call is a 404.
-- **Decision on record:** out of dashboard scope, for a dedicated app. Until it exists, agree with the frontend to hide the page.
+- **Decision on record:** out of dashboard scope, for a dedicated app. Until it exists, agree with the frontend to hide the page. The frontend tracks this as W17 (2026-11-30); the hide is not agreed yet.
 - B19's comparison tool overlaps; decide whether the reconciliation app absorbs Step 14.
 - Finding 9a is a QRIS create that timed out and stays PENDING for good. Its only recovery is the next-day file keyed on `external_id`.
 
