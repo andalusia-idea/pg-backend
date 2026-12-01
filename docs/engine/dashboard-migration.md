@@ -6,6 +6,104 @@ Source of truth for "what to migrate" is the frontend's own API client layer at 
 
 ---
 
+## Update — 2026-12-01 backend: the stubbed admin actions are decided (B8, B9)
+
+This covers B8 and B9 of [new-task-backend.md](new-task-backend.md). Until now, seven admin actions answered success and did nothing (rows 42–48). Each one is now built, removed, or refused with a clear error:
+
+| Row | Route | Decision | Answers now |
+|---|---|---|---|
+| 44 | `POST transactions/purchase/notify-merchant` | Built | Re-sends a paid purchase's payin notification |
+| 47 | `POST transactions/disbursement/notify-merchant` | Built | Re-sends a final payout's notification |
+| 43 | `POST transactions/purchase/refresh-status` | Kept, to be built with B10 | 422 `NOT_IMPLEMENTED` |
+| 46 | `POST transactions/disbursement/refresh-status` | Kept, to be built with B10 | 422 `NOT_IMPLEMENTED` |
+| 42 | `POST transactions/purchase/resend-callback` | Removed | 404 |
+| 45 | `POST transactions/disbursement/resend-callback` | Removed | 404 |
+| 48 | `POST settlement/settle` | Removed | 404 |
+
+All of them stay `TRANSACTION_OPERATOR_ROLES` (SUPER_ADMIN, ADMIN). Checked against the frontend's buttons at `c570928`.
+
+**Notify merchant (rows 44, 47):**
+- **The body is unchanged:** `{ "purchaseId": "42" }` or `{ "disbursementId": "42" }`.
+  - The id is the row's numeric `id`, either as a string, which is what the frontend sends, or as a number.
+  - Anything that isn't a whole number from 1 up is a 422.
+- **Which rows:**
+  - a purchase only when it is SUCCESS: a merchant is never notified of an expired or failed QR;
+  - a disbursement once it is final: SUCCESS, FAILED, EXPIRED or CANCELLED;
+  - any other status is a 409 that names it, and an unknown id is a 404.
+- **What it sends:** the notification `apps/transaction` sent when the callback settled the row.
+  - The body is built by the same function, now in `libs/microservice/src/merchant-webhook.ts`, which `apps/transaction` now uses as well.
+  - It goes to the same URL, the merchant's `payinUrl` or `payoutUrl`.
+  - It goes the same way: a plain JSON POST with no signature header and a 10-second timeout.
+- **Answers:**
+  - **200** with the message "Merchant notified", only when the merchant's endpoint answered 2xx;
+  - **422 `WEBHOOK_URL_NOT_SET`** when the merchant has no URL of that kind. Nothing is sent;
+  - **502 `MERCHANT_WEBHOOK_FAILED`** when the endpoint refused, didn't answer within 10 seconds, or couldn't be reached. The message says which, such as "…did not accept the notification: it answered HTTP 500".
+- **Audit trail:** each attempt writes a `TransactionAudit` row.
+  - Its `source` is `admin:notify-merchant`, or `admin:notify-merchant:failed`.
+  - Both status columns hold the row's current status, since nothing changes.
+  - `createdBy` is the admin.
+
+**Refresh status (rows 43, 46): kept, but not built yet.** Its 422 says: "Refresh status is not available yet: checking a transaction with its provider is still to be built." Three things stand in the way:
+- **It needs a status inquiry for each provider.** Those calls live in `apps/transaction`, behind the provider credentials. For payouts this is B10's item 1, and B10 now covers the purchase half too.
+- **The dashboard calls no other service** (§1, "Inter-service calls: None"). Reaching those calls needs that rule changed, or a request that the transaction app picks up on its own.
+- **`503a602` removed the provider re-read** from both webhook services. Bringing a provider read back is the backend dev's call.
+
+**Removed (rows 42, 45, 48):**
+- **Resend callback:**
+  - The stored callback was never verified, so replaying it could only re-apply an unverified body.
+  - A row that is already final ignores it anyway.
+  - Refresh status is the real version of this action.
+- **Settle:** `apps/settlement` settles automatically, at each boundary of the merchant's policy, and claims every purchase that is ripe by then. A hand-started run would change nothing for almost every row on the Unsettled tab.
+  - A purchase that isn't ripe stays unsettled whatever run starts.
+  - A ripe purchase goes at the next boundary, backlog included.
+  - The rows that stay unsettled for good need their cause fixed: a missing fee breakdown, or no policy or window in force.
+  - The engine never settles chosen rows. `GET settlement/settled` and `/unsettled` stay.
+
+**What the frontend does with this:**
+1. **Settle:** remove the per-row and bulk buttons on the Unsettled tab, and their warning toast. Keep the list. Also remove `settleUnsettledData`, its hook and its mock route.
+2. **Resend Callback:** remove the buttons on Purchase and Disbursement, and `resendPurchaseCallback`, `resendDisbursementCallback`, their hooks and their mock routes.
+3. **Refresh Status:** disable or hide the buttons until B10, as with "Approve via API". Today a click shows the 422's message as an error toast.
+4. **Notify Merchant:**
+   - show it only where the backend acts: Purchase rows that are SUCCESS, and Disbursement rows that aren't PENDING. It shows on every row today;
+   - the success toast is now true;
+   - the 409, 422 and 502 messages are written to be shown as they are;
+   - give the mock the same rules.
+5. **Types:** none change. `purchaseId` and `disbursementId` stay strings.
+
+**`apps/transaction` changed as well:** its two webhook services now build the merchant notification with the shared builders. What a merchant receives is unchanged: a spec pins the builders to the inline code they replaced, and another checks them against `WebhookPayinSchema` and `WebhookPayoutSchema`.
+
+**Noticed in passing, for the backend:**
+- **Stale comments.** The comments on `PurchaseWebhookService.handle`, `DisbursementWebhookService.handle`, the MotionPay callback services and the callback controller still say the provider's status is re-read before anything is written. `503a602` removed that, as `docs/batch/settlement-explained.md` records. Only the IP allowlists stand in front of those writes now. I haven't changed those comments; they're outside this task.
+- **Webhook URL validation.** `RegisterWebhookUrlDto`'s `@IsUrl()` accepts IP addresses, private ones included. A merchant can therefore point its webhook at an internal address. `apps/transaction` already posts there on every settlement, and the dashboard now does too when an admin re-sends. Restricting it to public `https` URLs is worth doing.
+- **Unsigned notifications.** B9's plan assumed they were "signed as usual", but no merchant notification is signed today. Outbound signing is Step 13 of `docs/merchant/merchant-signature-implementation.md`, which is on hold. Both senders now share one builder, so the signature goes in one place when it lands.
+- **Lint.** ESLint flags `askRetry` as unused in both webhook services. It has been unused since `503a602`.
+
+**Tests:**
+- `merchant-notification.service.spec.ts`, 8 tests against a real local HTTP server: delivered, refused, unreachable, timed out, and no URL;
+- `notify-merchant.spec.ts`, 20 tests: the statuses, the bodies, refresh status's 422 and the ids;
+- `libs/microservice/src/merchant-webhook.spec.ts`, 9 tests, and `apps/transaction/src/api-v1/merchant-webhook-body.spec.ts`, 2 tests;
+- the wiring spec, which boots both modules.
+
+All 789 tests in dashboard, libs, transaction, settlement and config pass, and the dashboard's `tsc` is clean. The 7 suites that fail without a running stack or the `@nestjs/schedule` package fail the same way without this change.
+
+**Not done:** a live run against a database, because Docker wasn't running.
+
+**The API picture now:**
+
+| | Count |
+|---|---|
+| Frontend calls to the backend | 66 |
+| ✅ Route exists and works | 57 |
+| 🟡 Route exists, answers 422 until built | 2 (rows 43, 46: B10) |
+| ❌ No route | 7: 4 reconciliation, out of scope per D5; rows 42, 45, 48, removed, until the frontend drops their buttons |
+| Backend route nothing calls | 1 (`GET merchant/:merchantId/interval`) |
+
+**Also updated with this block:**
+- in this doc: rows 42–48, the §2 count note, D9's role table, and §7;
+- in `new-task-backend.md`: the header, Progress, Summary, B2's role table, B8, B9, B10, Suggested order and Appendix A.
+
+---
+
 ## Update — 2026-12-01 backend: change password and edit profile (B11)
 
 This is B11, the next task in [new-task-backend.md](new-task-backend.md). The two self-service routes My Profile already calls (rows 65–66) now exist, which settles D36. I checked them against the frontend's form and mock at `c570928`. The frontend already sends the right bodies, so the forms work as they are.
@@ -1030,14 +1128,16 @@ Two more columns since the last pass: **Issue & Responsible** (populated only wh
 | 36 | GET | `transactions/disbursement` | `disbursement` | `getTransactionDisbursement` | `SUPER_ADMIN`, `AGENT`, `MERCHANT` | ✅ **Updated 2026-11-02** — D23 destination fields and canonical references are exposed; `reconciliationAt` removed | Frontend type/table/CSV aligned; D19 and D23 complete | — |
 | 40 | POST | `transactions/withdraw/approve` | *(none)* | `approveTransactionWithdrawal` | `SUPER_ADMIN`, `AGENT`, `MERCHANT` | ✅ **Built 2026-11-30 for `MANUAL`** (B7). `API` is refused (422 `NOT_IMPLEMENTED`), now B31 | **Frontend:** disable "Approve via API" on every row until B31 | POST `transactions/withdraw/approve`. Body `{ withdrawalId: number (a numeric string is accepted), approvalMethod: "API" \| "MANUAL" }`, `approvalMethod` required. `MANUAL`: PENDING → SUCCESS and `PAYOUT_COMPLETED`, which consumes the reservation and credits INTERNAL and the agents their cuts. Not PENDING is a 409; no reservation on the row is a 409 too |
 | 41 | POST | `transactions/withdraw/reject` | *(none)* | `rejectTransactionWithdrawal` | `SUPER_ADMIN`, `AGENT`, `MERCHANT` | ✅ **Built 2026-11-30** (B7). `TRANSACTION_OPERATOR_ROLES` | Nothing; the call works as it is | POST `transactions/withdraw/reject`. Body `{ withdrawalId }`. PENDING → CANCELLED and `PAYOUT_FAILED`, which returns the reservation to AVAILABLE. Not status only, as this row once said: B6 reserves on create, so a rejection has to give it back |
-| 42 | POST | `transactions/purchase/resend-callback` | *(none)* | `resendPurchaseCallback` | `SUPER_ADMIN`, `AGENT`, `MERCHANT` | 🟡 **Stubbed 2026-08-26** | **Backend.** Route/DTO/response shape are real; the handler is a no-op pending the provider-integration work | POST `transactions/purchase/resend-callback`. Body: `PurchaseCallbackAction = { purchaseId: string }`. Requirement: re-fire the provider webhook callback for that purchase — needs the provider-integration layer this dashboard doesn't otherwise touch |
-| 43 | POST | `transactions/purchase/refresh-status` | *(none)* | `refreshPurchaseStatus` | `SUPER_ADMIN`, `AGENT`, `MERCHANT` | 🟡 **Stubbed 2026-08-26** | **Backend.** Same as row 42 | POST `transactions/purchase/refresh-status`. Body: `{ purchaseId: string }`. Requirement: re-poll the provider for this purchase's current status and update the row |
-| 44 | POST | `transactions/purchase/notify-merchant` | *(none)* | `notifyPurchaseMerchant` | `SUPER_ADMIN`, `AGENT`, `MERCHANT` | 🟡 **Stubbed 2026-08-26** | **Backend.** Same as row 42 | POST `transactions/purchase/notify-merchant`. Body: `{ purchaseId: string }`. Requirement: re-send this purchase's webhook to the merchant's registered `payinUrl` (see rows 16/39 for where that URL comes from) |
-| 45 | POST | `transactions/disbursement/resend-callback` | *(none)* | `resendDisbursementCallback` | `SUPER_ADMIN`, `AGENT`, `MERCHANT` | 🟡 **Stubbed 2026-08-26** | **Backend.** Same as row 42, disbursement side | POST `transactions/disbursement/resend-callback`. Body: `DisbursementCallbackAction = { disbursementId: string }`. Requirement: re-fire the provider webhook callback for that disbursement |
-| 46 | POST | `transactions/disbursement/refresh-status` | *(none)* | `refreshDisbursementStatus` | `SUPER_ADMIN`, `AGENT`, `MERCHANT` | 🟡 **Stubbed 2026-08-26** | **Backend.** Same as row 45 | POST `transactions/disbursement/refresh-status`. Body: `{ disbursementId: string }`. Requirement: re-poll the provider for this disbursement's current status |
-| 47 | POST | `transactions/disbursement/notify-merchant` | *(none)* | `notifyDisbursementMerchant` | `SUPER_ADMIN`, `AGENT`, `MERCHANT` | 🟡 **Stubbed 2026-08-26** | **Backend.** Same as row 45 | POST `transactions/disbursement/notify-merchant`. Body: `{ disbursementId: string }`. Requirement: re-send this disbursement's webhook to the merchant's registered `payoutUrl` |
+| 42 | POST | `transactions/purchase/resend-callback` | *(none)* | `resendPurchaseCallback` | `SUPER_ADMIN`, `AGENT`, `MERCHANT` | ❌ **Removed 2026-12-01 (B9).** A stub since 2026-08-26 | **Backend.** Route/DTO/response shape are real; the handler is a no-op pending the provider-integration work | POST `transactions/purchase/resend-callback`. Body: `PurchaseCallbackAction = { purchaseId: string }`. Requirement: re-fire the provider webhook callback for that purchase — needs the provider-integration layer this dashboard doesn't otherwise touch |
+| 43 | POST | `transactions/purchase/refresh-status` | *(none)* | `refreshPurchaseStatus` | `SUPER_ADMIN`, `AGENT`, `MERCHANT` | 🟡 **422 `NOT_IMPLEMENTED` since 2026-12-01 (B9); built with B10.** A stub since 2026-08-26 | **Backend.** Same as row 42 | POST `transactions/purchase/refresh-status`. Body: `{ purchaseId: string }`. Requirement: re-poll the provider for this purchase's current status and update the row |
+| 44 | POST | `transactions/purchase/notify-merchant` | *(none)* | `notifyPurchaseMerchant` | `SUPER_ADMIN`, `AGENT`, `MERCHANT` | ✅ **Built 2026-12-01 (B9).** SUCCESS purchases only. A stub since 2026-08-26 | **Backend.** Same as row 42 | POST `transactions/purchase/notify-merchant`. Body: `{ purchaseId: string }`. Requirement: re-send this purchase's webhook to the merchant's registered `payinUrl` (see rows 16/39 for where that URL comes from) |
+| 45 | POST | `transactions/disbursement/resend-callback` | *(none)* | `resendDisbursementCallback` | `SUPER_ADMIN`, `AGENT`, `MERCHANT` | ❌ **Removed 2026-12-01 (B9).** A stub since 2026-08-26 | **Backend.** Same as row 42, disbursement side | POST `transactions/disbursement/resend-callback`. Body: `DisbursementCallbackAction = { disbursementId: string }`. Requirement: re-fire the provider webhook callback for that disbursement |
+| 46 | POST | `transactions/disbursement/refresh-status` | *(none)* | `refreshDisbursementStatus` | `SUPER_ADMIN`, `AGENT`, `MERCHANT` | 🟡 **422 `NOT_IMPLEMENTED` since 2026-12-01 (B9); built with B10.** A stub since 2026-08-26 | **Backend.** Same as row 45 | POST `transactions/disbursement/refresh-status`. Body: `{ disbursementId: string }`. Requirement: re-poll the provider for this disbursement's current status |
+| 47 | POST | `transactions/disbursement/notify-merchant` | *(none)* | `notifyDisbursementMerchant` | `SUPER_ADMIN`, `AGENT`, `MERCHANT` | ✅ **Built 2026-12-01 (B9).** Final payouts only. A stub since 2026-08-26 | **Backend.** Same as row 45 | POST `transactions/disbursement/notify-merchant`. Body: `{ disbursementId: string }`. Requirement: re-send this disbursement's webhook to the merchant's registered `payoutUrl` |
 
 > **Rows 40–47, stubbed 2026-08-26.** All eight now have a real controller method, request DTO (with class-validator rules matching the frontend's existing types exactly), and response envelope in `apps/dashboard` — `WithdrawController`/`WithdrawService`, `PurchaseController`/`PurchaseService`, `DisbursementController`/`DisbursementService`. Each service method is a deliberate no-op (`void dto; return Promise.resolve();`, commented `TODO(backend)`): the controller returns `ResponseDto` with `UPDATED` (40/41, a real status transition once implemented) or `SUCCESS` (42–47, a triggered action) so the frontend can wire up its success/error handling against a real shape, but nothing is written to the database and no provider is called yet. Rows 40/41 (withdraw approve/reject) are confirmed wired to real, distinct buttons in `src/pages/transaction/withdrawal/index.tsx` (`useApproveWithdrawal`/`useRejectWithdrawal`) — clicking them now gets a success response instead of a 404, but the withdrawal's status won't actually change until that stub is replaced with real logic following the now-proven `@app/balance` pattern (D17 is fixed as of 2026-10-12; what's left here is implementation, not a blocked decision — see D22). Same caveat for the purchase/disbursement resend-callback / refresh-status / notify-merchant trio and their pages. Verified: `npm run build:dashboard` succeeds and `eslint` is clean on all five touched modules; every other endpoint in this doc is untouched.
+>
+> **Rows 42–48, 2026-12-01: decided (B8, B9).** Rows 44 and 47 (notify merchant) are built, rows 43 and 46 (refresh status) answer 422 until B10, and rows 42, 45 and 48 (resend callback, settle) are removed. The roles columns above are the frontend's, from 2026-08-26; the backend's are in D9. See the 2026-12-01 (B8, B9) block at the top.
 >
 > **Rows 31–33, 35, 40, 41, 2026-11-30: built.** Top-up create, approve and reject and withdrawal create and reject now write rows and move balances, and withdrawal approve works for `MANUAL`. The two callouts above describe how they stood before. D21 is settled. See the 2026-11-30 (second change) block at the top for the contract, the fee rules and the frontend changes.
 >
@@ -1051,7 +1151,7 @@ Settlerecon's *provider integrations* (Inacash/PDN/Pakaidonk/Payhere/Zipay) stay
 |---|---|---|---|---|---|---|---|---|
 | 37 | GET | `settlement/settled` | `settlement` | `getSettleData` | `SUPER_ADMIN` (settlement page) | ✅ **Updated 2026-11-02** — uses purchase DTO with canonical references; `reconciliationAt` removed | Frontend type/table/CSV aligned | — |
 | 38 | GET | `settlement/unsettled` | `settlement` | `getUnsettleData` | `SUPER_ADMIN` | ✅ **Updated 2026-11-02** — uses purchase DTO with canonical references; `reconciliationAt` removed | Read UI aligned. Paired `POST settlement/settle` remains a no-op stub; frontend now shows a warning, not a success message, on use (2026-11-05, commit `1ad92ba`) | — |
-| 48 | POST | `settlement/settle` | *(none)* | `settleUnsettledData` | `SUPER_ADMIN` | 🟡 **Stubbed 2026-08-26** — wired to a live "settle" action in `src/pages/transaction/settlement/components/unsettled-table.tsx`, now gets a success response instead of a 404 | **Backend.** Route/DTO/response shape are real (`SettlementController.settle()` / `SettlementService.settle()`); the handler is a no-op — no row is actually stamped `settlementAt` yet. Frontend no longer presents this as a real success (2026-11-05): the single-row and bulk actions show a warning toast stating it's a test action and no balances moved | POST `settlement/settle`. Frontend sends `SettleUnsettledBody = { ids: string[] }` — a batch of purchase/settlement ids. Requirement: mark each as settled (stamp `settlementAt`), moving it out of the `unsettled` listing and into `settled` |
+| 48 | POST | `settlement/settle` | *(none)* | `settleUnsettledData` | `SUPER_ADMIN` | ❌ **Removed 2026-12-01 (B8).** A stub since 2026-08-26 — wired to a live "settle" action in `src/pages/transaction/settlement/components/unsettled-table.tsx`, now gets a success response instead of a 404 | **Backend.** Route/DTO/response shape are real (`SettlementController.settle()` / `SettlementService.settle()`); the handler is a no-op — no row is actually stamped `settlementAt` yet. Frontend no longer presents this as a real success (2026-11-05): the single-row and bulk actions show a warning toast stating it's a test action and no balances moved | POST `settlement/settle`. Frontend sends `SettleUnsettledBody = { ids: string[] }` — a batch of purchase/settlement ids. Requirement: mark each as settled (stamp `settlementAt`), moving it out of the `unsettled` listing and into `settled` |
 
 ### 2.5 Not migrated
 
@@ -1093,6 +1193,8 @@ Section 7's progress checklist below still says "35 of 38 ported" — that line 
 **Update (2026-09-13): re-audited backend, frontend, and this doc against each other end to end.** Every route in `apps/dashboard` was re-listed from the controllers directly (`grep` across every `*.controller.ts`) and matches this inventory exactly — no backend route exists that isn't already a row here, and nothing already-ported regressed. One new gap found, **D21** (§5): the frontend's `39fd47b` ("feat: change withdraw flow, add bank transfer and usdt withdraw. new withdraw approval for admin") added a `withdrawMethod`/`bankName`/`accountNumber` split to the withdraw-create request and response (rows 34, 35) and an `approvalMethod` to the approve request (row 40), none of which the schema or the stub DTO has caught up to yet. Not urgent — rows 35/40 are still gated on D17 regardless — but tracked now rather than found again the next time someone reads this doc against the code. No other new frontend-called endpoint exists beyond the 53 already tracked; confirmed by re-listing `src/api/*.api.ts` and diffing against the previous pass's list.
 
 **Update (2026-11-30): the write path is built.** Rows 31, 32, 33 and 35 are ported, and rows 40 and 41 are real handlers, not stubs. In the table above, "not yet ported" is now 0, and "stubbed" is 7 (rows 42–48). Row 40 refuses `API` approval until B31. See the 2026-11-30 (second change) block.
+
+*2026-12-01: "stubbed" is now 0 (B8, B9). Rows 44 and 47 are built, rows 43 and 46 answer 422 until B10, and rows 42, 45 and 48 are removed.*
 
 ### 2.7 Backend-first: super-admin routes (added 2026-11-05 → 2026-11-09)
 
@@ -1475,8 +1577,8 @@ Every list below is a constant in `apps/dashboard/src/auth/auth.constant.ts`, na
 | `GET transactions/purchase`, `/topup`, `/disbursement`, `/withdraw` | `DASHBOARD_ROLES` | all four | yes; withdrawals key on the holder's `userId`, so an AGENT also sees its own |
 | `POST transactions/topup` | `TOPUP_REQUESTER_ROLES` | MERCHANT | the caller's own merchant; the service refuses an admin |
 | `POST transactions/withdraw` | `WITHDRAW_REQUESTER_ROLES` | MERCHANT, AGENT | the caller's own balance; the service refuses an admin |
-| `POST transactions/*/resend-callback`, `/refresh-status`, `/notify-merchant`, `transactions/topup/approve`, `/reject`, `transactions/withdraw/approve`, `/reject` | `TRANSACTION_OPERATOR_ROLES` | SUPER_ADMIN, ADMIN | — |
-| `settlement/*` | `TRANSACTION_OPERATOR_ROLES` (class) | SUPER_ADMIN, ADMIN | — |
+| `POST transactions/*/refresh-status`, `/notify-merchant`, `transactions/topup/approve`, `/reject`, `transactions/withdraw/approve`, `/reject` (`resend-callback` removed in B9) | `TRANSACTION_OPERATOR_ROLES` | SUPER_ADMIN, ADMIN | — |
+| `settlement/*`: `settled`, `unsettled` (`settle` removed in B8) | `TRANSACTION_OPERATOR_ROLES` (class) | SUPER_ADMIN, ADMIN | — |
 | `super-admin/*` | `ROLE.SUPER_ADMIN` (class) | SUPER_ADMIN | — |
 | `POST user/change-password`, `PATCH user/profile` (rows 65-66, B11, 2026-12-01) | `DASHBOARD_ROLES` | all four | own account only |
 
@@ -3344,7 +3446,7 @@ The output carries a `DO NOT EDIT` banner. Edit the source schemas, then re-run.
 - [x] **`settlement`** — settled / unsettled (endpoints 37-38)
 - [x] **The 3 transaction write endpoints** (31, 32/33, 35): `POST transactions/topup`, `POST transactions/topup/{approve,reject}`, `POST transactions/withdraw`. Built 2026-11-30, together with real withdrawal approve and reject (rows 40, 41); `API` approval is left to B31
 
-**38 of 38 endpoints ported** (2026-11-30). The write path is done, apart from withdrawal approval by `API` (B31) and the stubbed callback actions (rows 42–48).
+**38 of 38 endpoints ported** (2026-11-30). The write path is done, apart from withdrawal approval by `API` (B31) and the stubbed callback actions (rows 42–48). *2026-12-01: those are decided (B8, B9). Notify merchant is built (rows 44, 47), refresh status answers 422 until B10 (rows 43, 46), and settle and resend callback are removed (rows 42, 45, 48).*
 
 ### Why the 3 write endpoints were open (history: built 2026-11-30)
 
