@@ -1,9 +1,10 @@
 # Backend Tasks for a Complete Dashboard Integration
 
-**As of:** 2026-11-30 · **Backend:** `pg-backend` `19af703` · **Frontend:** `PG-Dashboard` `9d15eaf`
+**As of:** 2026-12-01 · **Backend:** `pg-backend` `59e6164`, plus B11 · **Frontend:** `PG-Dashboard` `9d15eaf` (B11 checked against `c570928`)
 
 **Progress:**
 - **Done 2026-11-30:** B1–B7, checked against frontend `9d15eaf`. B7 is done for `MANUAL` approval; `API` approval became a task of its own, B31.
+- **Done 2026-12-01:** B11, change password and edit profile. Checked against the frontend's My Profile form and mock at `c570928`. Not yet committed when this was written.
 - **Committed and pushed:** B1–B3 in `9201475`, B4–B7 in `ca09b82`.
 - **Re-checked after the push (2026-11-30), backend `19af703` against frontend `9d15eaf`:**
   - every frontend call was matched again, with the same result as the Summary below;
@@ -11,7 +12,8 @@
   - B9 and B11 have new frontend notes below.
 - **Verified live, 2026-11-30:** B4–B7 ran against a real database (a throwaway copy built from every migration and the dev seeds). 61 of 61 checks passed, including two approvals at the same instant, and 30 existing routes still answer. The full list is in `dashboard-migration.md`'s 2026-11-30 (second change) block.
 - **Deferred:** B13, file upload, as decided on 2026-11-30.
-- **Remaining:** 23 of the 31 tasks are open.
+- **Not compared yet:** the frontend's three commits after `9d15eaf` (`59fbea8`, `27435c2`, `c570928`). By their messages they answer its To do #1–#3: the D21 withdrawal body, the top-up `nominal` as a string, and PENDING-only top-up buttons. The next comparison checks them.
+- **Remaining:** 22 of the 31 tasks are open.
 
 Each finished task has a ✅ block under its heading with what was built and where it differs from the plan.
 
@@ -36,9 +38,9 @@ The full call-by-call matrix is in [Appendix A](#appendix-a--every-frontend-call
 | | Count | What it means |
 |---|---|---|
 | Frontend calls to the backend | 66 | The whole surface, from `src/api/*.ts` |
-| ✅ Route exists and works | 53 | Shape checked in earlier passes (`dashboard-migration.md` §2); 6 of them since 2026-11-30 (B4–B7) |
+| ✅ Route exists and works | 55 | Shape checked in earlier passes (`dashboard-migration.md` §2); 6 of them since 2026-11-30 (B4–B7), and 2 since 2026-12-01 (B11) |
 | 🟡 Route exists but is a no-op stub | 7 | Answers success, writes nothing |
-| ❌ No route at all | 6 | 404 today: 4 are reconciliation, out of dashboard scope per D5, and 2 are B11 |
+| ❌ No route at all | 4 | 404 today: all four are reconciliation, out of dashboard scope per D5 |
 | Backend route nothing calls | 1 | `GET merchant/:merchantId/interval` (leftover) |
 
 **Done 2026-11-30, the three P0s:**
@@ -52,12 +54,13 @@ The full call-by-call matrix is in [Appendix A](#appendix-a--every-frontend-call
 - **D21's contract** is settled. The frontend has to switch its withdrawal body to it.
 - **Left out:** approval by `API` (B31), and file upload (B13, deferred).
 
+**Done 2026-12-01, self-service (B11):** any signed-in user changes their own name and email, and their own password given the current one. SUPER_ADMIN and ADMIN need at least 16 characters.
+
 The biggest gaps left, in order:
 
-1. **Two self-service routes the frontend already calls (B11, P1):** change password and edit profile (D36).
-2. **Six admin actions on transactions are stubs (B9, P1).** Resend callback, refresh status and notify merchant, for purchases and disbursements.
-3. **Nothing can resolve a payout stuck in PENDING, or correct a balance (B10, B12, P1).** Manual balance adjustment is also the only fix for a withdrawal row with no reservation.
-4. **Withdrawals are approved by hand only (B31, P2).** "Approve via API" answers 422 until a provider payout exists for withdrawals.
+1. **Six admin actions on transactions are stubs (B9, P1).** Resend callback, refresh status and notify merchant, for purchases and disbursements.
+2. **Nothing can resolve a payout stuck in PENDING, or correct a balance (B10, B12, P1).** Manual balance adjustment is also the only fix for a withdrawal row with no reservation.
+3. **Withdrawals are approved by hand only (B31, P2).** "Approve via API" answers 422 until a provider payout exists for withdrawals.
 
 File upload (B13) is no longer a gap for now: it is deferred to a future release, and `receiptImage` stays a free string.
 
@@ -75,7 +78,7 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 | B8 | `POST settlement/settle` (stub): decide, then remove or wire to the engine | P1 | Stub | Open |
 | B9 | Purchase/disbursement resend-callback, refresh-status, notify-merchant (stubs) | P1 | Stub | Open |
 | B10 | Resolve payouts that stay PENDING (status inquiry or manual resolve) | P1 | Missing feature | Open |
-| B11 | `POST user/change-password` and `PATCH user/profile` (D36) | P1 | Missing route | Open |
+| B11 | `POST user/change-password` and `PATCH user/profile` (D36) | P1 | Missing route | ✅ Done 2026-12-01 |
 | B12 | Manual balance adjustment (D22, Step 12) | P1 | Missing feature | Open |
 | B13 | File upload and storage for merchant documents and top-up receipts | P1 | Missing feature | ⏸ Deferred (future release) |
 | B14 | Settlement: honour a method's own policy under a non-`FOLLOW_UPSTREAM` `'*'` (D34) | P1 | Settlement correctness | Open |
@@ -181,7 +184,7 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 | `transactions/*/resend-callback`, `/refresh-status`, `/notify-merchant`, `transactions/topup/approve`, `/reject`, `transactions/withdraw/approve`, `/reject`, `settlement/*` | SUPER_ADMIN, ADMIN (`TRANSACTION_OPERATOR_ROLES`). Top-up approve and reject since B5 |
 | `transactions/topup` (create, B4) | MERCHANT (`TOPUP_REQUESTER_ROLES`), holder from the token. Decided with B4: no agent top-ups, and no admin creating one on a merchant's behalf |
 | `transactions/withdraw` (create, B6) | MERCHANT, AGENT (`WITHDRAW_REQUESTER_ROLES`), holder from the token. No admin creating one on someone's behalf |
-| `common/div`, `permissions`, `permissions/:id`, `user/profile` | all four (`DASHBOARD_ROLES`; keeps machine principals out). See B17 for `permissions` |
+| `common/div`, `permissions`, `permissions/:id`, `user/profile` (GET, and PATCH since B11), `user/change-password` (B11) | all four (`DASHBOARD_ROLES`; keeps machine principals out). See B17 for `permissions` |
 | `auth-info` | none, exempt: any signed-in caller, echoing its own token |
 
 - **Done when:** each route has a role gate, and a test shows a wrong-role token gets 403.
@@ -397,6 +400,32 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 - **Done when:** an admin can bring any PENDING payout to a terminal state, and the reservation follows.
 
 ### B11. `POST user/change-password` and `PATCH user/profile` (D36)
+
+> **✅ Done 2026-12-01.**
+>
+> - **What was built:**
+>   - both routes in `modules/user/user.controller.ts`, with `DASHBOARD_ROLES`;
+>   - the logic in `UserProfileService.updateProfile` and `.changePassword`;
+>   - the bodies in `dto/update-profile.dto.ts` and `dto/change-password.dto.ts`.
+>
+>   Both act on `authInfo.userId` only and take no id.
+> - **`POST user/change-password`:**
+>   - Success is `ResponseDto<null>` with status `UPDATED`. As with the other POST actions, the HTTP status is 201.
+>   - A wrong current password is a **422** `VALIDATION_FAILED` with `fields: { currentPassword: 'currentPassword does not match' }`.
+>   - A new password under the role's minimum is a 422 on `newPassword`, worded like class-validator's own message.
+>   - The new hash is only written over the hash that was checked. If the password changed in between, for instance through a SUPER_ADMIN reset, the answer is a 409 and nothing is written.
+>   - Tokens already issued stay valid until they expire, because the JWT carries no password version to revoke them by.
+> - **`PATCH user/profile`:**
+>   - It answers the saved `ProfileDto`. That is read from the primary database, so a lagging replica can't show the old values.
+>   - `email` is written only when it changed. An address another user holds, including a deleted user, is a 422 with `fields: { email: 'email is already registered' }`. If two saves race for one address, the unique index answers 409.
+>   - `name` goes to `AdminDetail.fullname` (SUPER_ADMIN, ADMIN), `AgentDetail.fullname` or `MerchantDetail.businessName`.
+>   - **Validation:** `name` must not be empty and is at most 100 characters; `email` must be a valid address of at most 255. These are the column widths. Other fields in the body are dropped.
+> - **Differences from the plan below:**
+>   - **ADMIN also needs 16, not only SUPER_ADMIN.** `CreateAdminDto` already creates admins at 16, so 8 would let an admin drop below the bar they were created at. AGENT and MERCHANT stay at 8, their registration minimum. The frontend's Optional H should use 16 for both admin roles.
+>   - **A named principal still on its provisioning password gets a 409.** Its row holds `UNSET_PASSWORD`, which can't be verified, and `named-principals.md` keeps the provisioning path apart from every other. The message points to `POST super-admin/reset-password`, as the warning at its sign-in already does.
+>   - **The 409 for a password changed in between** is new; the plan didn't cover it.
+> - **Tests:** `user-profile.service.spec.ts`, 19 tests, using real argon2 hashes and the app's real validation pipe. All 87 dashboard specs pass, and `tsc` and ESLint are clean.
+> - **Not done:** a live run against a database, because Docker wasn't running on 2026-12-01.
 
 - **Frontend:**
   - `changeMyPassword()` and `updateMyProfile()` (`src/api/user.api.ts:11,15`), on My Profile.
@@ -618,7 +647,7 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 
 1. ✅ **B1–B3 together — done 2026-11-30.** They touched every controller once, and the frontend needed no change. B3's decision: agents no longer register merchants.
 2. ✅ **B4–B7 — done 2026-11-30.** D21's contract was decided first. B7 covers `MANUAL` approval; `API` approval is B31. B13 is deferred to a future release.
-3. **B11.** Small, and the frontend already has the forms.
+3. ✅ **B11 — done 2026-12-01.** The frontend's forms work against it unchanged. ADMIN needs 16 characters, as SUPER_ADMIN does.
 4. **B8 and B9.** Decide which of the stubbed actions are kept; build those, and remove the rest with their buttons.
 5. **B10, B12.** Needed as soon as real payouts run. B31 belongs with them, if withdrawals should go out by API: it shares B10's never-confirmed-payout problem.
 6. **B14–B16.** Before any merchant uses a `'*'` non-`FOLLOW_UPSTREAM` policy with purchases, before a second QRIS provider, and before SBI/NOBU activation.
@@ -630,7 +659,7 @@ Each time a task lands, record it in `dashboard-migration.md` (§2 row status, a
 
 ## Appendix A — every frontend call against the backend
 
-Generated from `src/api/*.ts` (frontend) and `apps/dashboard/src/**/*.controller.ts` (backend) at the commits above. The `@Roles` column was regenerated from the code on 2026-11-30, after B1–B3. The handler locations, roles and statuses were regenerated again after B4–B7, the same day. It names the role list the handler or its controller declares (a handler's own list wins); the lists' members are in B2's table and `auth/auth.constant.ts`. Before B1–B3, every route below except `super-admin/*`, the two registrations and settlement-policy was open to any logged-in user. Excluded: the frontend's own mock (`home/line`, `home/pie`, `notifications`, see B28) and the external region API (`emsifa.com/api-wilayah-indonesia`, called from the browser).
+Generated from `src/api/*.ts` (frontend) and `apps/dashboard/src/**/*.controller.ts` (backend) at the commits above. The `@Roles` column was regenerated from the code on 2026-11-30, after B1–B3. The handler locations, roles and statuses were regenerated again after B4–B7, the same day, and the five `user/*` rows after B11, on 2026-12-01. It names the role list the handler or its controller declares (a handler's own list wins); the lists' members are in B2's table and `auth/auth.constant.ts`. Before B1–B3, every route below except `super-admin/*`, the two registrations and settlement-policy was open to any logged-in user. Excluded: the frontend's own mock (`home/line`, `home/pie`, `notifications`, see B28) and the external region API (`emsifa.com/api-wilayah-indonesia`, called from the browser).
 
 | # | Method | Path | Frontend caller | Backend handler | `@Roles` (2026-11-30) | Status |
 |---|---|---|---|---|---|---|
@@ -695,11 +724,11 @@ Generated from `src/api/*.ts` (frontend) and `apps/dashboard/src/**/*.controller
 | 59 | POST | `transactions/withdraw` | `src/api/transaction-withdrawal.api.ts:6` | `create` (`modules/withdraw/withdraw.controller.ts:62`) | `WITHDRAW_REQUESTER_ROLES` | ✅ Exists (B6) |
 | 60 | POST | `transactions/withdraw/approve` | `src/api/transaction-withdrawal.api.ts:12` | `approve` (`modules/withdraw/withdraw.controller.ts:81`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists, `MANUAL` only; `API` is B31 |
 | 61 | POST | `transactions/withdraw/reject` | `src/api/transaction-withdrawal.api.ts:18` | `reject` (`modules/withdraw/withdraw.controller.ts:95`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists (B7) |
-| 62 | POST | `user/admin/register-agent` | `src/api/agent.api.ts:29` | `registerAgent` (`modules/user/user.controller.ts:57`) | `AGENT_ADMIN_ROLES` | ✅ Exists |
-| 63 | POST | `user/admin/register-merchant` | `src/api/merchant.api.ts:34` | `registerMerchant` (`modules/user/user.controller.ts:44`) | `MERCHANT_REGISTRAR_ROLES` | ✅ Exists (B3) |
-| 64 | POST | `user/change-password` | `src/api/user.api.ts:11` | — | — | ❌ Missing (B11) |
-| 65 | GET | `user/profile` | `src/api/user.api.ts:6` | `profile` (`modules/user/user.controller.ts:34`) | `DASHBOARD_ROLES` | ✅ Exists |
-| 66 | PATCH | `user/profile` | `src/api/user.api.ts:15` | — | — | ❌ Missing (B11) |
+| 62 | POST | `user/admin/register-agent` | `src/api/agent.api.ts:29` | `registerAgent` (`modules/user/user.controller.ts:94`) | `AGENT_ADMIN_ROLES` | ✅ Exists |
+| 63 | POST | `user/admin/register-merchant` | `src/api/merchant.api.ts:34` | `registerMerchant` (`modules/user/user.controller.ts:81`) | `MERCHANT_REGISTRAR_ROLES` | ✅ Exists (B3) |
+| 64 | POST | `user/change-password` | `src/api/user.api.ts:11` | `changePassword` (`modules/user/user.controller.ts:66`) | `DASHBOARD_ROLES` | ✅ Exists (B11) |
+| 65 | GET | `user/profile` | `src/api/user.api.ts:6` | `profile` (`modules/user/user.controller.ts:36`) | `DASHBOARD_ROLES` | ✅ Exists |
+| 66 | PATCH | `user/profile` | `src/api/user.api.ts:15` | `updateProfile` (`modules/user/user.controller.ts:49`) | `DASHBOARD_ROLES` | ✅ Exists (B11) |
 
 **Backend route nothing calls:** `GET merchant/:merchantId/interval` (`modules/config-merchant/config-merchant.controller.ts:41`), see B30. `GET app` and `GET health` are infrastructure.
 

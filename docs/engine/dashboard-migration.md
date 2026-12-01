@@ -6,6 +6,72 @@ Source of truth for "what to migrate" is the frontend's own API client layer at 
 
 ---
 
+## Update — 2026-12-01 backend: change password and edit profile (B11)
+
+This is B11, the next task in [new-task-backend.md](new-task-backend.md). The two self-service routes My Profile already calls (rows 65–66) now exist, which settles D36. I checked them against the frontend's form and mock at `c570928`. The frontend already sends the right bodies, so the forms work as they are.
+
+**What each route does now:**
+
+| Route | Roles | Effect |
+|---|---|---|
+| `PATCH user/profile` | `DASHBOARD_ROLES` | Sets the caller's own login email and display name. Answers the saved `ProfileDto`, the shape `GET user/profile` returns |
+| `POST user/change-password` | `DASHBOARD_ROLES` | Sets the caller's own password, given the current one. Answers `ResponseDto<null>` with status `UPDATED`, and HTTP 201 as the other POST actions do |
+
+Both act on the caller's own rows, taken from the token. Neither takes an id.
+
+**The contract, as built:**
+
+`PATCH user/profile`: `{ "name": "Toko Contoh", "email": "toko@contoh.id" }`
+- `name`: not empty, at most 100 characters. It goes to `AdminDetail.fullname` for SUPER_ADMIN and ADMIN, to `AgentDetail.fullname` for AGENT, and to `MerchantDetail.businessName` for MERCHANT.
+- `email`: a valid address, at most 255 characters. It is written only when it changed. A name-only save still sends the unchanged email, and works.
+- An email another user holds is a 422 with `fields: { email: "email is already registered" }`, the message registration gives. Deleted users count too, because the unique index covers them. If two saves race for one address, the index answers 409.
+- Any other field in the body is dropped. Phone, address and bank details stay on the admin routes.
+- The JWT carries no email, so the session survives an email change. The next sign-in uses the new email.
+
+`POST user/change-password`: `{ "currentPassword": "…", "newPassword": "…" }`
+- A wrong `currentPassword` is a **422** with `fields: { currentPassword: "currentPassword does not match" }`. It is never a 401, which the frontend's ky hook would turn into a logout.
+- `newPassword` needs **16 characters for SUPER_ADMIN and ADMIN, and 8 for AGENT and MERCHANT.** A shorter one is a 422 on `newPassword`, for example "newPassword must be longer than or equal to 16 characters".
+- Tokens already issued stay valid until they expire, because the JWT has no password version to revoke them by.
+
+**Where this differs from D36's write-up:**
+- **ADMIN needs 16, as SUPER_ADMIN does.** D36 asked for "16, at least for SUPER_ADMIN". `CreateAdminDto` already creates admins at 16, so allowing 8 would let an admin drop below the bar they were created at. AGENT and MERCHANT keep 8, their registration minimum.
+- **A named principal still on its provisioning password gets a 409.** Its row holds `UNSET_PASSWORD`, which can't be verified, and `named-principals.md` keeps the provisioning path apart from every other one. The message points to `POST super-admin/reset-password`, as the warning at its sign-in already does. SUPER_ADMIN resets its own password there; `agentinternal` needs the SUPER_ADMIN to reset it.
+- **A password changed in between is a 409.** The new hash is written only over the hash that was checked. Say a SUPER_ADMIN reset lands while someone else is changing the same password with the old one: the reset is not overwritten.
+
+**What the frontend does with this:**
+- **No change is needed for the forms to work.** Both bodies and both answers match what `src/api/user.api.ts` and `fake/profile.fake.ts` already use.
+- **Optional H becomes 16 for SUPER_ADMIN and ADMIN.** Until it lands, an admin who types 8 to 15 characters gets the 422 on `newPassword` as an error toast.
+- **The mock still accepts any current password.** Under D36's 2026-11-29 note, it was to reject a wrong one with the 422 above.
+- **The two 409s** show as ordinary error toasts through the existing hook, with the message text.
+
+**Tests:**
+- `apps/dashboard/src/modules/user/user-profile.service.spec.ts` has 19 tests, using real argon2 hashes and the app's real validation pipe. They cover:
+  - each role's minimum;
+  - the 422s and the 409s;
+  - a name-only save;
+  - an email held by a deleted user;
+  - the saved profile being read from the primary.
+- All 87 dashboard specs pass, including `roles-coverage.spec.ts`, and `tsc` and ESLint are clean.
+- **Not done:** a live run against a database, as B4–B7 had. Docker wasn't running on 2026-12-01.
+
+**The API picture now:**
+
+| | Count |
+|---|---|
+| Frontend calls to the backend | 66 |
+| ✅ Route exists and works | 55 |
+| 🟡 Stub: answers success, does nothing | 7 (rows 42–48: B8, B9) |
+| ❌ No route | 4 (reconciliation, out of scope per D5) |
+| Backend route nothing calls | 1 (`GET merchant/:merchantId/interval`) |
+
+**Not compared in this pass:** the frontend's three commits after `9d15eaf` (`59fbea8`, `27435c2`, `c570928`). By their messages they answer its To do #1–#3. The next comparison checks them against B4–B7.
+
+**Also updated with this block:**
+- in this doc: §2.9 rows 65–66, D9's role table, §5 (D36 moved to Settled), D36's write-up, and §7's module checklist;
+- in `new-task-backend.md`: the header, Progress, Summary, B11 and Appendix A.
+
+---
+
 ## Update — 2026-11-30 post-push comparison (frontend side)
 
 This pass compares backend `19af703` with frontend `9d15eaf`, after the push. The backend side covers B1–B3 (`9201475`) and B4–B7 (`ca09b82`), with their docs. The frontend's tracker, `PG-Dashboard`'s `new-task.md`, was rewritten from this comparison: work still to do comes first, and finished work is in Done.
@@ -1087,10 +1153,12 @@ Profile's edit-profile and change-password UI are both live in dev today.
 Needed from you: the two real routes, matching the shapes below. Full write-up
 in **D36**.
 
+> *2026-12-01: both are built (B11). ADMIN needs 16 characters as well as SUPER_ADMIN. See the 2026-12-01 block.*
+
 | # | Method | Path | Legacy module | Frontend caller | Role | Status | Issue & Responsible | Request Body / Requirement |
 |---|---|---|---|---|---|---|---|---|
-| 65 | POST | `user/change-password` | `users` | `changeMyPassword` (new, `src/api/user.api.ts`) | Any authenticated (own account) | 🆕 New — not built; frontend mocks it | **Backend.** `named-principals.md` §7's "change my own password, requiring the current one." The mock does not check `currentPassword` against anything real (same convention as login — "password is ignored, any value works"); the real route must | `ChangePasswordDto { currentPassword: string, newPassword: string (min 8) }`. Verify `currentPassword` against the caller's own hash first — 401 if it doesn't match, the one case where leaving it unchecked (as the mock does) would be wrong — then set `newPassword` (hashed) on that same row. Nothing else changes. **Corrected 2026-11-29:** answer a mismatch with a 422 on `currentPassword` (`ApiError.validationFailed`), not a 401. The frontend's ky hook sends every 401 to the login page. Use a minimum of 16, at least for SUPER_ADMIN (`ResetPasswordDto`, `named-principals.md` §5.2) |
-| 66 | PATCH | `user/profile` | `users` | `updateMyProfile` (new, `src/api/user.api.ts`) | Any authenticated (own account) | 🆕 New — not built; frontend mocks it | **Backend.** My Profile's edit form (name + email), unhidden now that both this and row 65 exist on the frontend | `UpdateProfileDto { name: string, email: string }`. `email` → `User.email` (reuse `@EmailUnique()`, excluding the caller's own row; **2026-11-29:** the validator has no exclusion today, and the form always sends `email`, so a check that ignores the caller's row is needed). `name` is one wire field mapped to whichever column is that role's display name: `AdminDetail.fullname` / `AgentDetail.fullname` for ADMIN/SUPER_ADMIN/AGENT, `MerchantDetail.businessName` for MERCHANT — the same per-role split row 4's read side already documents. Returns the same `ProfileDto` shape as row 4 |
+| 65 | POST | `user/change-password` | `users` | `changeMyPassword` (new, `src/api/user.api.ts`) | Any authenticated (own account) | ✅ **Built 2026-12-01 (B11).** 16 characters for SUPER_ADMIN and ADMIN, 8 otherwise; a wrong current password is a 422 | **Backend.** `named-principals.md` §7's "change my own password, requiring the current one." The mock does not check `currentPassword` against anything real (same convention as login — "password is ignored, any value works"); the real route must | `ChangePasswordDto { currentPassword: string, newPassword: string (min 8) }`. Verify `currentPassword` against the caller's own hash first — 401 if it doesn't match, the one case where leaving it unchecked (as the mock does) would be wrong — then set `newPassword` (hashed) on that same row. Nothing else changes. **Corrected 2026-11-29:** answer a mismatch with a 422 on `currentPassword` (`ApiError.validationFailed`), not a 401. The frontend's ky hook sends every 401 to the login page. Use a minimum of 16, at least for SUPER_ADMIN (`ResetPasswordDto`, `named-principals.md` §5.2) |
+| 66 | PATCH | `user/profile` | `users` | `updateMyProfile` (new, `src/api/user.api.ts`) | Any authenticated (own account) | ✅ **Built 2026-12-01 (B11).** Email written only when it changed; returns the saved `ProfileDto` | **Backend.** My Profile's edit form (name + email), unhidden now that both this and row 65 exist on the frontend | `UpdateProfileDto { name: string, email: string }`. `email` → `User.email` (reuse `@EmailUnique()`, excluding the caller's own row; **2026-11-29:** the validator has no exclusion today, and the form always sends `email`, so a check that ignores the caller's row is needed). `name` is one wire field mapped to whichever column is that role's display name: `AdminDetail.fullname` / `AgentDetail.fullname` for ADMIN/SUPER_ADMIN/AGENT, `MerchantDetail.businessName` for MERCHANT — the same per-role split row 4's read side already documents. Returns the same `ProfileDto` shape as row 4 |
 
 ---
 
@@ -1224,7 +1292,7 @@ Unchanged from legacy — the frontend's `ResponseDto<T>` in `global.type.ts` al
 
 ## 5. Decisions
 
-Thirty-six entries (D1–D36), each a real defect or ambiguity found while reading the legacy code — or, from D24 on, a change the backend has made that reaches your side, or, from D36, a new contract the frontend is asking you to build. Most are settled; the six in the table below are still open. D3 (authorization) and D29 (registration) were settled on 2026-11-30, by the change described in that day's first update block, and D21 (withdrawal writes) by its second. D28, D30, D31, D33 and D35 are frontend defects found during the frontend-side comparisons, and none needs a backend change. D34 had a backend half and a frontend half. Their status:
+Thirty-six entries (D1–D36), each a real defect or ambiguity found while reading the legacy code — or, from D24 on, a change the backend has made that reaches your side, or, from D36, a new contract the frontend is asking you to build. Most are settled; the five in the table below are still open. D3 (authorization) and D29 (registration) were settled on 2026-11-30, by the change described in that day's first update block, and D21 (withdrawal writes) by its second. D36 (the self-service routes) was settled on 2026-12-01, by B11. D28, D30, D31, D33 and D35 are frontend defects found during the frontend-side comparisons, and none needs a backend change. D34 had a backend half and a frontend half. Their status:
 
 - **D21** is settled (2026-11-30). The withdrawal contract is decided and create, approve and reject are built. `API` approval is refused until B31.
 - **D28** was fixed on the frontend on 2026-11-10.
@@ -1239,7 +1307,7 @@ Thirty-six entries (D1–D36), each a real defect or ambiguity found while readi
 
   Nothing in it needs a backend change. A provider-list endpoint would prevent the first from recurring.
 - **D25**'s one caller-side change landed with the same screens (`e8fc4da`), so it is settled.
-- **D36**, added 2026-11-24. Two new endpoints the frontend needs and is already mocking: self-service change-password and edit-profile. Nothing built on the backend yet. *2026-11-29: three contract corrections, all in the 2026-11-29 block: a 422 rather than a 401 for a wrong current password, an email check that excludes the caller, and a minimum of 16 for SUPER_ADMIN.*
+- **D36**, added 2026-11-24, is settled (2026-12-01). Both self-service routes are built (B11), with the three 2026-11-29 corrections: a 422 rather than a 401 for a wrong current password, an email check that ignores the caller, and a minimum of 16, which applies to ADMIN as well as SUPER_ADMIN.
 
 ### Open — needs a decision or action
 
@@ -1248,11 +1316,10 @@ Thirty-six entries (D1–D36), each a real defect or ambiguity found while readi
 | **D34** | Settlement doesn't honour a method's own policy while the merchant's `'*'` policy is `INSTANT`/`FIXED_DELAY`/`SCHEDULED` (build-order 10b), and it settles purchase methods only | **You:** fix the wildcard claim, either by skipping methods with their own policy or by fanning every mode out per method, and decide whether the policy POST should refuse non-purchase methods. **Frontend:** done (`d35773d`) — the tab warns, offers purchase methods only, and the `INSTANT` hint is fixed; remove the warning once your fix lands | A `'*'` `INSTANT` merchant with a `QRIS` delay is paid for QRIS within ten minutes: the early payout the design exists to prevent. Latent, because no merchant with that shape has purchases yet |
 | **D35** | The Super Admin screens can bring a partner live in production since `1b0b039`/`4b60f52`, and the retire-order and future-dated-overlap follow-ups are fixed (`72b523f`, `f91ce2c`). Two small items remain (2026-11-29): the provider list lacks `SBI`/`NOBU`, and the overlap banner counts overlaps that have already ended | **Frontend.** Add both names to `ACTIVATABLE_PROVIDER_NAMES`, marked as not yet integrated; drop overlaps whose end has passed. **You, optional:** a provider-list endpoint; refuse retire while in-force windows remain (2026-11-23 block) | Neither new provider can be activated from the screen. After a clash is fixed by closing one window, the banner keeps saying the method can't settle |
 | **D22** | Snapshot balance reads, the agent holder-filter fix, frontend three-bucket support, and the admin profit view are all done. Since 2026-11-30 the dashboard also posts top-up and withdrawal movements through `@app/balance`. Only the manual-adjustment write feature remains | **You** — build the `BalanceAdjustment` endpoint (mandatory reason, visible audit history, `BigInt` id serialized as a string) when ready | Admins can see profit and all three buckets everywhere now; manual balance correction still has no write path at all. `2427cc7` (2026-11-18) shows the cost: before it, a payout that failed at create stranded its money in RESERVED, with nothing able to move it back. `f9a5a88` (2026-11-20) adds the mirror case: a payout the provider can't confirm now rightly keeps its reservation, but if no terminal callback ever arrives, nothing can release it either |
-| **D36** | Self-service change-password and edit-profile don't exist on the backend. The frontend already calls both, against its own mock | **You** — build `POST user/change-password` and `PATCH user/profile`; shapes are in §2.9 and D36, with the 2026-11-29 corrections (422 not 401, an email check that excludes the caller, min 16 for SUPER_ADMIN). **Frontend:** decided 2026-11-29 to keep the forms shown, not gated; it will raise the SUPER_ADMIN minimum to 16 (its Optional H, 2026-11-30) | My Profile's edit-profile and change-password UI work in dev only, against the mock. Against the real backend, every save answers 404 |
 | **D10** | ~~`prisma migrate` unusable repo-wide~~ — **fixed**; one item remains | **You** | Decide how to baseline: the dev DB has tables (from `db push`) but no migration history |
 | **D8** | `GET permissions` serves two opposite needs from one URL | **You** + frontend dev | Every signed-in user gets the full admin menu client-side. UI-only, not a data breach |
 
-> **D17, D18, D19, D23, D24, and D15 are settled.** D22's read side (both backend and frontend) and admin profit view are done; only its manual-adjustment write feature remains open. D21 is settled (2026-11-30): withdrawal writes are built, with `API` approval left to B31. D32 and its frontend half D33 are both settled. D34's frontend half is done; its backend half is open. D25 is settled (2026-11-20). D35's go-live gaps and both 2026-11-23 follow-ups are fixed; two small frontend items keep it open (2026-11-29). D3 and D29 are settled (2026-11-30). D36 (new, 2026-11-24) needs two new backend routes, with three contract corrections (2026-11-29).
+> **D17, D18, D19, D23, D24, and D15 are settled.** D22's read side (both backend and frontend) and admin profit view are done; only its manual-adjustment write feature remains open. D21 is settled (2026-11-30): withdrawal writes are built, with `API` approval left to B31. D32 and its frontend half D33 are both settled. D34's frontend half is done; its backend half is open. D25 is settled (2026-11-20). D35's go-live gaps and both 2026-11-23 follow-ups are fixed; two small frontend items keep it open (2026-11-29). D3 and D29 are settled (2026-11-30). D36 is settled (2026-12-01): both self-service routes are built (B11).
 
 ### Settled — no action needed
 
@@ -1288,6 +1355,7 @@ Thirty-six entries (D1–D36), each a real defect or ambiguity found while readi
 | D21 | The frontend's withdrawal create/approve flow (bank or USDT, API or manual approval) had no backend contract, and the routes were missing or stubs | **Settled 2026-11-30.** The create body is `{ nominal, paymentMethodName: TRANSFERBANK \| USDT, bankCode?, accountNumber?, accountHolderName? }`, in the listing's own names. Create reserves the amount plus fees; `MANUAL` approval completes it; reject releases it. `API` approval is refused until B31. The frontend switches to the new body. See the write-up and the 2026-11-30 (second change) block |
 | D3 | Authorization was authentication only: most routes carried no enforced role, and no read was limited to the caller's own data | **Fixed 2026-11-30.** Every dashboard route carries a `@Roles()` list from `auth.constant.ts` (D9), guarded by `auth/roles-coverage.spec.ts`. `CallerScopeService` limits every read: a MERCHANT to itself, an AGENT to itself and its merchants, with a 403 for anyone else's id. `@CheckPolicies()` stays decoration. See the write-up and the 2026-11-30 block |
 | D29 | Dashboard registration hardcoded a shared password, `createAgent` sent the bank name as `bankCode`, and only AGENT could register a merchant | **Fixed on both sides.** The frontend parts landed by 2026-11-24. On 2026-11-30 `MERCHANT_REGISTRAR_ROLES` became `[SUPER_ADMIN, ADMIN]`: an agent now gets a 403, and `registerMerchant` no longer writes a 0% registrar shareholder. See the write-up |
+| D36 | Self-service change-password and edit-profile didn't exist on the backend, while the frontend already called both against its own mock | **Built 2026-12-01 (B11).** `PATCH user/profile` and `POST user/change-password`, on the caller's own account only. A wrong current password is a 422; the email check ignores the caller's own row; SUPER_ADMIN and ADMIN need 16 characters. The frontend's forms work unchanged, and its Optional H raises its rule to 16 for both admin roles. See the write-up and the 2026-12-01 block |
 
 ---
 
@@ -1410,7 +1478,7 @@ Every list below is a constant in `apps/dashboard/src/auth/auth.constant.ts`, na
 | `POST transactions/*/resend-callback`, `/refresh-status`, `/notify-merchant`, `transactions/topup/approve`, `/reject`, `transactions/withdraw/approve`, `/reject` | `TRANSACTION_OPERATOR_ROLES` | SUPER_ADMIN, ADMIN | — |
 | `settlement/*` | `TRANSACTION_OPERATOR_ROLES` (class) | SUPER_ADMIN, ADMIN | — |
 | `super-admin/*` | `ROLE.SUPER_ADMIN` (class) | SUPER_ADMIN | — |
-| `POST user/change-password`, `PATCH user/profile` (rows 65-66, not built) | `DASHBOARD_ROLES`, when built | all four | own account only |
+| `POST user/change-password`, `PATCH user/profile` (rows 65-66, B11, 2026-12-01) | `DASHBOARD_ROLES` | all four | own account only |
 
 **`GET fee/config` still admits MERCHANT.** The frontend's merchant config page loads it for every role as a fallback list (`config-merchant-provider/index.tsx`), so refusing it would put a 403 on that page. It does let a merchant read every provider's base rates. Drop MERCHANT from `BASE_FEE_READ_ROLES` once the frontend loads it for admins only.
 
@@ -3181,7 +3249,14 @@ Found 2026-11-20, comparing frontend `e8fc4da` with `apps/dashboard/src/super-ad
 
 ---
 
-### D36 — self-service change-password and edit-profile: no such route exists yet → **new endpoints, frontend mocks the contract below**
+### D36 — self-service change-password and edit-profile: no such route exists yet → **settled 2026-12-01: both routes built (B11)**
+
+> **Settled 2026-12-01 (B11).** Both routes are built to the contract below, with the 2026-11-29 corrections at its end. Three differences:
+> - **ADMIN needs 16 characters as well as SUPER_ADMIN.** `CreateAdminDto` creates admins at 16, so 8 would let one drop below that. AGENT and MERCHANT keep 8.
+> - **A named principal still on `UNSET_PASSWORD` gets a 409** pointing to `POST super-admin/reset-password`, rather than having its provisioning password checked here.
+> - **A password changed between the check and the write is a 409.** The write is conditional on the hash that was checked.
+>
+> Tokens already issued stay valid until they expire. The full behaviour is in the 2026-12-01 block and B11 of `new-task-backend.md`.
 
 `named-principals.md` §7: "Rotation. The password-change API is still needed:
 'change my own password' requiring the current one, and a SUPER_ADMIN-only
@@ -3255,7 +3330,7 @@ The output carries a `DO NOT EDIT` banner. Edit the source schemas, then re-run.
 - [x] `auth/` foundation — `JwtConfig`, JWT + local strategies, `JwtAuthGuard`/`RolesGuard`, `@PublicApi`/`@Roles`/`@CurrentAuthInfo`, `POST /login`
 - [x] Schema merge automated (`prisma:merge:dashboard`); Money/Percentage precision synced from the source schemas
 - [x] `libs/date-time` removed, `DateHelper` moved into the dashboard
-- [x] **`user`** — `GET user/profile`, `POST user/admin/register-merchant`, `POST user/admin/register-agent` (endpoints 4-6)
+- [x] **`user`** — `GET user/profile`, `POST user/admin/register-merchant`, `POST user/admin/register-agent` (endpoints 4-6); since 2026-12-01 also `PATCH user/profile` and `POST user/change-password` (rows 65-66, B11)
 - [x] **`permission`** — `GET permissions`, `GET permissions/:id` (endpoints 2-3)
 - [x] **`agent-detail`** — list, dropdown, by-userId, update (endpoints 7-10)
 - [x] **`merchant-detail`** — paginated list + filter, dropdown, by-userId, update (endpoints 11-14)
