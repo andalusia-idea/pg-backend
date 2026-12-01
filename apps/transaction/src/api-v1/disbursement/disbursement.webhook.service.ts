@@ -1,4 +1,6 @@
 import {
+  buildPayoutWebhookBody,
+  MERCHANT_WEBHOOK_TIMEOUT_MS,
   MerchantSignatureAuthClient,
   TransactionStatusEnum,
   TransactionTypeEnum,
@@ -29,9 +31,6 @@ const TERMINAL_STATUSES: readonly TransactionStatusEnum[] = [
   TransactionStatusEnum.EXPIRED,
   TransactionStatusEnum.CANCELLED,
 ];
-
-/** A merchant's endpoint gets this long before we give up on this attempt. */
-const MERCHANT_WEBHOOK_TIMEOUT_MS = 10_000;
 
 @Injectable()
 export class DisbursementWebhookService {
@@ -218,23 +217,19 @@ export class DisbursementWebhookService {
         });
       if (!payoutUrl) return;
 
-      const body: WebhookPayoutDto = {
-        transactionId: disbursement.systemReference,
+      // Built by the shared builder, which the dashboard's notify-merchant
+      // also uses, so a re-sent notification is the same body as this one.
+      const body: WebhookPayoutDto = buildPayoutWebhookBody({
+        systemReference: disbursement.systemReference,
         merchantReference: disbursement.merchantReference,
-        amount: { value: disbursement.nominal.toFixed(2), currency: 'IDR' },
-        netAmount: { value: netNominal.toFixed(2), currency: 'IDR' },
-        fee: {
-          value: disbursement.nominal.minus(netNominal).abs().toFixed(2),
-          currency: 'IDR',
-        },
-        status: status,
-        beneficiary: {
-          bankCode: disbursement.bankCode,
-          accountNumber: disbursement.accountNumber,
-          accountHolderName: disbursement.accountHolderName,
-        },
-        paidAt: paidAt ? paidAt.toISOString() : null,
-      };
+        nominal: disbursement.nominal,
+        netNominal,
+        status,
+        bankCode: disbursement.bankCode,
+        accountNumber: disbursement.accountNumber,
+        accountHolderName: disbursement.accountHolderName,
+        paidAt,
+      });
 
       await firstValueFrom(
         this.httpService

@@ -1,7 +1,9 @@
 import {
+  buildPayinWebhookBody,
   FeeCalculateConfigClient,
   FeeCalculationResultDto,
   FeeTypeEnum,
+  MERCHANT_WEBHOOK_TIMEOUT_MS,
   MerchantSignatureAuthClient,
   PaymentMethodNameEnum,
   ProviderNameEnum,
@@ -50,9 +52,6 @@ const TERMINAL_STATUSES: readonly TransactionStatusEnum[] = [
   TransactionStatusEnum.EXPIRED,
   TransactionStatusEnum.CANCELLED,
 ];
-
-/** A merchant's endpoint gets this long before we give up on this attempt. */
-const MERCHANT_WEBHOOK_TIMEOUT_MS = 10_000;
 
 @Injectable()
 export class PurchaseWebhookService {
@@ -339,21 +338,16 @@ export class PurchaseWebhookService {
         });
       if (!payinUrl) return;
 
-      const body: WebhookPayinDto = {
-        transactionId: purchase.systemReference,
+      // Built by the shared builder, which the dashboard's notify-merchant
+      // also uses, so a re-sent notification is the same body as this one.
+      const body: WebhookPayinDto = buildPayinWebhookBody({
+        systemReference: purchase.systemReference,
         merchantReference: purchase.merchantReference,
-        amount: { value: purchase.nominal.toFixed(2), currency: 'IDR' },
-        netAmount: { value: netNominal.toFixed(2), currency: 'IDR' },
-        fee: {
-          value: purchase.nominal.minus(netNominal).toFixed(2),
-          currency: 'IDR',
-        },
-        status: status,
-        // ISO 8601 UTC. `toLocaleString()` here would emit the *server's*
-        // locale - "9/2/2026, 4:15:53 PM" - which no merchant can parse
-        // reliably and which changes with the host's configuration.
-        paidAt: paidAt ? paidAt.toISOString() : null,
-      };
+        nominal: purchase.nominal,
+        netNominal,
+        status,
+        paidAt,
+      });
 
       await firstValueFrom(
         this.httpService

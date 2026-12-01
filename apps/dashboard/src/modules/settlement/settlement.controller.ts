@@ -1,7 +1,6 @@
-import { Body, Controller, Get, Post, Query } from '@nestjs/common';
+import { Controller, Get, Query } from '@nestjs/common';
 import {
   ApiBearerAuth,
-  ApiBody,
   ApiOkResponse,
   ApiOperation,
   ApiTags,
@@ -10,10 +9,8 @@ import { TRANSACTION_OPERATOR_ROLES } from '../../auth/auth.constant';
 import { CheckPolicies, Roles } from '../../auth/decorator';
 import { Page, Pagination } from '../../shared/pagination';
 import type { Pageable } from '../../shared/pagination';
-import { ResponseDto, ResponseStatus } from '../../shared/response.dto';
 import { PurchaseTransactionDto } from '../purchase/dto/purchase-transaction.dto';
 import { FilterSettlementDto } from './dto/filter-settlement.dto';
-import { SettleUnsettledDto } from './dto/settle-unsettled.dto';
 import { SettlementService } from './settlement.service';
 
 /** Every merchant's settled and unsettled money at once, so admins only. */
@@ -46,17 +43,12 @@ export class SettlementController {
     return this.settlementService.findAllUnsettled(pageable, filter);
   }
 
-  /**
-   * STUB - see docs/dashboard-migration.md §2.4, row 48. Wired for the
-   * frontend to integrate against; the real settlement write is not yet
-   * implemented.
-   */
-  @Post('settle')
-  @CheckPolicies()
-  @ApiOperation({ summary: 'Mark unsettled purchases as settled (stub)' })
-  @ApiBody({ type: SettleUnsettledDto })
-  async settle(@Body() dto: SettleUnsettledDto): Promise<ResponseDto<null>> {
-    await this.settlementService.settle(dto);
-    return new ResponseDto({ status: ResponseStatus.UPDATED });
-  }
+  // `POST settlement/settle` was removed (B8, 2026-12-01). It was a stub, and
+  // the decision was not to build it: `apps/settlement` settles automatically,
+  // at each boundary of the merchant's policy, claiming every ripe purchase
+  // and posting PENDING to AVAILABLE in the same transaction. It settles per
+  // merchant and cutoff, never by chosen rows, and stamping `settlementAt` by
+  // hand would mark purchases settled with no money moving. A purchase that
+  // stays in the unsettled list needs its cause fixed (no fee breakdown, no
+  // policy or window in force), not another run.
 }

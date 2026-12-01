@@ -16,7 +16,10 @@ import { CallerScopeService } from '../../auth/scope';
 import { Page, Pagination } from '../../shared/pagination';
 import type { Pageable } from '../../shared/pagination';
 import { ResponseDto, ResponseStatus } from '../../shared/response.dto';
-import { FilterTransactionDto } from '../transaction-shared';
+import {
+  FilterTransactionDto,
+  refreshStatusNotBuilt,
+} from '../transaction-shared';
 import { DisbursementCallbackActionDto } from './dto/disbursement-callback-action.dto';
 import { DisbursementService } from './disbursement.service';
 import { DisbursementTransactionDto } from './dto/disbursement-transaction.dto';
@@ -51,51 +54,45 @@ export class DisbursementController {
   }
 
   /**
-   * STUB - see docs/dashboard-migration.md §2.3, row 45. Wired for the
-   * frontend to integrate against; the provider-callback logic is not yet
-   * implemented.
+   * Not built yet: a 422 `NOT_IMPLEMENTED` (B9). For a payout this is B10's
+   * provider status inquiry; see `refreshStatusNotBuilt`.
+   *
+   * `resend-callback` used to sit beside it and was removed (B9), for the
+   * reason given on the purchase controller.
    */
-  @Post('resend-callback')
-  @Roles(...TRANSACTION_OPERATOR_ROLES)
-  @CheckPolicies()
-  @ApiOperation({
-    summary: "Resend this disbursement's provider callback (stub)",
-  })
-  @ApiBody({ type: DisbursementCallbackActionDto })
-  async resendCallback(
-    @Body() dto: DisbursementCallbackActionDto,
-  ): Promise<ResponseDto<null>> {
-    await this.disbursementService.resendCallback(dto);
-    return new ResponseDto({ status: ResponseStatus.SUCCESS });
-  }
-
-  /** STUB - see docs/dashboard-migration.md §2.3, row 46. */
   @Post('refresh-status')
   @Roles(...TRANSACTION_OPERATOR_ROLES)
   @CheckPolicies()
   @ApiOperation({
-    summary: "Re-poll the provider for this disbursement's status (stub)",
+    summary:
+      "Ask the provider for this disbursement's status (not built yet: 422)",
   })
   @ApiBody({ type: DisbursementCallbackActionDto })
-  async refreshStatus(
-    @Body() dto: DisbursementCallbackActionDto,
-  ): Promise<ResponseDto<null>> {
-    await this.disbursementService.refreshStatus(dto);
-    return new ResponseDto({ status: ResponseStatus.SUCCESS });
+  refreshStatus(@Body() dto: DisbursementCallbackActionDto): never {
+    void dto;
+    throw refreshStatusNotBuilt();
   }
 
-  /** STUB - see docs/dashboard-migration.md §2.3, row 47. */
+  /**
+   * Re-sends a settled payout's notification to the merchant's webhook URL
+   * (B9). 409 while the payout is PENDING, 422 when the merchant has no payout
+   * URL, 502 when its endpoint refuses or does not answer.
+   */
   @Post('notify-merchant')
   @Roles(...TRANSACTION_OPERATOR_ROLES)
   @CheckPolicies()
   @ApiOperation({
-    summary: "Re-send this disbursement's webhook to the merchant (stub)",
+    summary: "Re-send this disbursement's payout notification to the merchant",
   })
   @ApiBody({ type: DisbursementCallbackActionDto })
+  @ApiOkResponse({ type: ResponseDto })
   async notifyMerchant(
     @Body() dto: DisbursementCallbackActionDto,
   ): Promise<ResponseDto<null>> {
     await this.disbursementService.notifyMerchant(dto);
-    return new ResponseDto({ status: ResponseStatus.SUCCESS });
+    return new ResponseDto({
+      status: ResponseStatus.SUCCESS,
+      message: 'Merchant notified',
+    });
   }
 }

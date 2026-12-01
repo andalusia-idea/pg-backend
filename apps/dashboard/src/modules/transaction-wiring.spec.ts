@@ -6,6 +6,12 @@ import {
 import { Global, Module } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { CallerScopeService } from '../auth/scope';
+import { DisbursementController } from './disbursement/disbursement.controller';
+import { DisbursementModule } from './disbursement/disbursement.module';
+import { DisbursementService } from './disbursement/disbursement.service';
+import { PurchaseController } from './purchase/purchase.controller';
+import { PurchaseModule } from './purchase/purchase.module';
+import { PurchaseService } from './purchase/purchase.service';
 import { TopupController } from './topup/topup.controller';
 import { TopupModule } from './topup/topup.module';
 import { TopupService } from './topup/topup.service';
@@ -63,6 +69,29 @@ describe('top-up and withdrawal wiring', () => {
     expect(moduleRef.get(WithdrawService)).toBeInstanceOf(WithdrawService);
     expect(moduleRef.get(WithdrawController)).toBeInstanceOf(
       WithdrawController,
+    );
+
+    await moduleRef.close();
+  });
+
+  /**
+   * B9: notify-merchant needs `HttpModule` and `MerchantNotificationService`
+   * in both modules. A missing one only shows at boot, so it is checked here.
+   */
+  it('resolves the purchase and disbursement modules with notify-merchant', async () => {
+    const moduleRef = await Test.createTestingModule({
+      imports: [AppGlobalsStub, PurchaseModule, DisbursementModule],
+    }).compile();
+
+    expect(moduleRef.get(PurchaseService)).toBeInstanceOf(PurchaseService);
+    expect(moduleRef.get(PurchaseController)).toBeInstanceOf(
+      PurchaseController,
+    );
+    expect(moduleRef.get(DisbursementService)).toBeInstanceOf(
+      DisbursementService,
+    );
+    expect(moduleRef.get(DisbursementController)).toBeInstanceOf(
+      DisbursementController,
     );
 
     await moduleRef.close();

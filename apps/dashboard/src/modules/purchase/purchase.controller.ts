@@ -16,7 +16,10 @@ import { CallerScopeService } from '../../auth/scope';
 import { Page, Pagination } from '../../shared/pagination';
 import type { Pageable } from '../../shared/pagination';
 import { ResponseDto, ResponseStatus } from '../../shared/response.dto';
-import { FilterTransactionDto } from '../transaction-shared';
+import {
+  FilterTransactionDto,
+  refreshStatusNotBuilt,
+} from '../transaction-shared';
 import { PurchaseCallbackActionDto } from './dto/purchase-callback-action.dto';
 import { PurchaseTransactionDto } from './dto/purchase-transaction.dto';
 import { PurchaseService } from './purchase.service';
@@ -49,51 +52,46 @@ export class PurchaseController {
   }
 
   /**
-   * STUB - see docs/dashboard-migration.md §2.3, row 42. Wired for the
-   * frontend to integrate against; the provider-callback logic is not yet
-   * implemented.
+   * Not built yet: a 422 `NOT_IMPLEMENTED` (B9). It needs the provider status
+   * inquiry B10 builds; see `refreshStatusNotBuilt`.
+   *
+   * `resend-callback` used to sit beside it and was removed (B9): replaying
+   * the provider's stored callback could only re-apply a body nobody verified,
+   * and a terminal purchase ignores it anyway. Refresh status is the real
+   * version of that action.
    */
-  @Post('resend-callback')
-  @Roles(...TRANSACTION_OPERATOR_ROLES)
-  @CheckPolicies()
-  @ApiOperation({
-    summary: "Resend this purchase's provider callback (stub)",
-  })
-  @ApiBody({ type: PurchaseCallbackActionDto })
-  async resendCallback(
-    @Body() dto: PurchaseCallbackActionDto,
-  ): Promise<ResponseDto<null>> {
-    await this.purchaseService.resendCallback(dto);
-    return new ResponseDto({ status: ResponseStatus.SUCCESS });
-  }
-
-  /** STUB - see docs/dashboard-migration.md §2.3, row 43. */
   @Post('refresh-status')
   @Roles(...TRANSACTION_OPERATOR_ROLES)
   @CheckPolicies()
   @ApiOperation({
-    summary: "Re-poll the provider for this purchase's status (stub)",
+    summary: "Ask the provider for this purchase's status (not built yet: 422)",
   })
   @ApiBody({ type: PurchaseCallbackActionDto })
-  async refreshStatus(
-    @Body() dto: PurchaseCallbackActionDto,
-  ): Promise<ResponseDto<null>> {
-    await this.purchaseService.refreshStatus(dto);
-    return new ResponseDto({ status: ResponseStatus.SUCCESS });
+  refreshStatus(@Body() dto: PurchaseCallbackActionDto): never {
+    void dto;
+    throw refreshStatusNotBuilt();
   }
 
-  /** STUB - see docs/dashboard-migration.md §2.3, row 44. */
+  /**
+   * Re-sends a paid purchase's payin notification to the merchant's webhook
+   * URL (B9). 409 unless the purchase is SUCCESS, 422 when the merchant has no
+   * payin URL, 502 when its endpoint refuses or does not answer.
+   */
   @Post('notify-merchant')
   @Roles(...TRANSACTION_OPERATOR_ROLES)
   @CheckPolicies()
   @ApiOperation({
-    summary: "Re-send this purchase's webhook to the merchant (stub)",
+    summary: "Re-send this purchase's payin notification to the merchant",
   })
   @ApiBody({ type: PurchaseCallbackActionDto })
+  @ApiOkResponse({ type: ResponseDto })
   async notifyMerchant(
     @Body() dto: PurchaseCallbackActionDto,
   ): Promise<ResponseDto<null>> {
     await this.purchaseService.notifyMerchant(dto);
-    return new ResponseDto({ status: ResponseStatus.SUCCESS });
+    return new ResponseDto({
+      status: ResponseStatus.SUCCESS,
+      message: 'Merchant notified',
+    });
   }
 }

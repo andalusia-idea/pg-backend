@@ -1,17 +1,20 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsNotEmpty, IsString } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsInt, Min } from 'class-validator';
 
 /**
- * Request body for `POST transactions/disbursement/{resend-callback,refresh-status,notify-merchant}`.
+ * Request body for `POST transactions/disbursement/{refresh-status,notify-merchant}`
+ * (`DisbursementCallbackAction` in the frontend's
+ * `transaction-disbursement.type.ts`).
  *
- * STUB DTO - matches what the frontend already sends (`DisbursementCallbackAction`
- * in `transaction-disbursement.type.ts`); the handlers behind it are placeholders,
- * pending the provider-integration work these three actions actually need.
- * See docs/dashboard-migration.md §2.3, rows 45-47.
+ * `disbursementId` is the row's numeric `id`, as the listing returns it. The
+ * frontend sends it as a string (`String(record.id)`); both forms are
+ * accepted, as for `withdrawalId`.
  */
 export class DisbursementCallbackActionDto {
-  @ApiProperty({ example: '9f2c1e2a-4b3d-4e5f-8a9b-0c1d2e3f4a5b' })
-  @IsString()
-  @IsNotEmpty()
-  disbursementId: string;
+  @ApiProperty({ example: 42 })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  disbursementId: number;
 }

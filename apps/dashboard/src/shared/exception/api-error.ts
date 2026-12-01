@@ -29,6 +29,10 @@ export const ApiErrorCode = {
   INSUFFICIENT_BALANCE: 'INSUFFICIENT_BALANCE',
   /** The feature exists in the contract but is not built yet. */
   NOT_IMPLEMENTED: 'NOT_IMPLEMENTED',
+  /** The merchant has registered no webhook URL for this kind of notification. */
+  WEBHOOK_URL_NOT_SET: 'WEBHOOK_URL_NOT_SET',
+  /** The merchant's webhook endpoint refused the notification, or never answered. */
+  MERCHANT_WEBHOOK_FAILED: 'MERCHANT_WEBHOOK_FAILED',
   INTERNAL_ERROR: 'INTERNAL_ERROR',
 } as const;
 export type ApiErrorCode = (typeof ApiErrorCode)[keyof typeof ApiErrorCode];
@@ -141,6 +145,18 @@ export class ApiError {
       message,
       code,
       fields: fields ?? null,
+    });
+  }
+
+  /**
+   * A 502: this request was fine, but a system we had to call on its behalf
+   * refused it or never answered, such as a merchant's webhook endpoint.
+   */
+  static badGateway(message: string, code: ApiErrorCode): ResponseException {
+    return this.response({
+      statusCode: HttpStatus.BAD_GATEWAY,
+      message,
+      code,
     });
   }
 
