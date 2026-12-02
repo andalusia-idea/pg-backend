@@ -6,6 +6,81 @@ Source of truth for "what to migrate" is the frontend's own API client layer at 
 
 ---
 
+## Update — 2026-12-03 backend: small routes and guards (B26, B25, B24, B17)
+
+This is item 7 of the Suggested order in [new-task-backend.md](new-task-backend.md): four small changes, each planned under its own heading there. Two are new routes for the frontend to switch to, one is a new refusal on a route it already calls, and one is in `apps/settlement`, where no screen sees it.
+
+**What changes, and what the frontend does:**
+
+| Task | Route | What changes | Frontend task |
+|---|---|---|---|
+| B24 | `GET super-admin/provider-names` (new) | Lists every provider name the system has a client for, and where each stands | Build Activate New Provider's options and its "not integrated yet" labels from it. Then drop `ACTIVATABLE_PROVIDER_NAMES` and `PROVIDERS_NOT_YET_INTEGRATED` |
+| B17 | `GET permissions/me` (new) | The signed-in user's own role's permission rows | Point `getPermissionByAuthInfo()` at it, then tell the backend, so `GET permissions` can become admin-only |
+| B25 | `POST super-admin/provider/retire` (row 59) | Refused while the provider has a settlement window in force or upcoming | Nothing required: the 422 names the windows. The confirm's "close windows first" line can stay, and could count upcoming windows too |
+| B26 | none | A `'*'` `FOLLOW_UPSTREAM` policy fans out over purchase methods only | None |
+
+**`GET super-admin/provider-names`**, SUPER_ADMIN only, like all of `super-admin/*`:
+
+```json
+[
+  { "name": "MOTIONPAY", "configured": true,  "active": true,  "integrated": true },
+  { "name": "TELEANJAR", "configured": false, "active": false, "integrated": true },
+  { "name": "JATELINDO", "configured": true,  "active": false, "integrated": true },
+  { "name": "SBI",       "configured": false, "active": false, "integrated": false },
+  { "name": "NOBU",      "configured": false, "active": false, "integrated": false }
+]
+```
+
+- Every `ProviderNameEnum` name except `INTERNAL`, in enum order. A name added to the enum appears here with no other change.
+- `configured`: a `config.Provider` row exists, active or retired. These are exactly the names `GET super-admin/provider` returns, so Activate New Provider offers the names where it is false.
+- `active`: configured and not retired.
+- `integrated`: false while the provider can't carry real traffic, which is SBI and NOBU until B16. Activating one is still accepted; the flag is there for the warning. The list is `PROVIDERS_NOT_YET_INTEGRATED` in `@app/microservice`, next to the enum.
+
+**`GET permissions/me`**, all four roles, like `GET permissions`:
+- The same row shape as `GET permissions`, filtered to the caller's role from the verified token. Deleted rows are left out.
+- A row with no role is left out too. A permission is a standalone row that gets assigned to a role separately, and `roleId` also goes null when its role is deleted, so such a row is assigned to nobody.
+- `GET permissions` and `GET permissions/:id` are unchanged: every role still gets every row. `GET permissions` becomes admin-only once the frontend has switched, not before, or every non-admin menu breaks (D8).
+
+**The retire refusal** (row 59) is a 422 `VALIDATION_FAILED` on `[i].name`, like the base-fee refusal:
+
+> still has 2 settlement windows in force or upcoming (TRANSFERBANK BATCH_1, TRANSFERBANK BATCH_2) - close those first by setting their effectiveTo, because retiring leaves them in force and the window upsert refuses a retired provider
+
+- "In force or upcoming" means any window, not soft-deleted, whose `effectiveTo` is null or still ahead. An upcoming one carries its start: `(QRIS DAILY from 2026-12-10T00:00:00.000Z)`.
+- A provider that also has an active base fee gets both reasons in one message, separated by `; `.
+- A provider retired before this guard, with a window still in force, is told to re-activate it, close the windows and retire it again.
+- **An upcoming window can't be removed, only shortened.** `effectiveTo` must be after `effectiveFrom`, and no route deletes a window. So a provider with an upcoming window can be retired only once that window has passed. That is B22's gap, for windows instead of policies; it is noted in `new-task-backend.md`.
+
+**B26, in `apps/settlement`:** `EnqueuerService.runsFor()` now fans a `'*'` `FOLLOW_UPSTREAM` policy out over the methods that have a window **and** can carry a purchase, because settlement claims purchases only. The purchase methods are `PURCHASE_PAYMENT_METHOD_NAMES` in `@app/microservice`: QRIS, VIRTUALACCOUNT and DIRECTEWALLET.
+- **Before:** Teleanjar's `BATCH_1` / `BATCH_2` pair on `TRANSFERBANK` logged "several upstream windows for one method" for every wildcard merchant on every tick. That is 144 a day each, about a rail with nothing to settle (build-order finding 10b).
+- **Unchanged:** a policy that names a method itself. Whether the policy POST should refuse a payout rail is B27, still a question.
+- It fixes 10b's noise, not D34: a `'*'` run in another mode still claims every method (B14).
+
+**Tests:**
+- `apps/settlement/src/settlement/enqueuer.service.spec.ts`, new, 16 tests. They cover:
+  - the fan-out over the seed's windows, with no error for `TRANSFERBANK`;
+  - the two-window refusal on a purchase method, which still fires;
+  - a policy naming a method, and a `'*'` policy in another mode, both unchanged;
+  - `isPurchasePaymentMethod` over every enum value.
+
+  Removing the filter fails three of them.
+- `apps/dashboard/src/super-admin/super-admin.service.spec.ts`, new, 10 tests: B25's refusals, messages and query, and B24's list and role.
+- `apps/dashboard/src/modules/permission/permission.spec.ts`, new, 10 tests: `/me` for each role, the unchanged `GET permissions`, and all three routes through Nest's router over HTTP. Declaring `me` after `:id` fails one of them.
+- All 866 tests in dashboard, libs, transaction, settlement and config pass, and the dashboard's `tsc` is clean. `apps/transaction` and `apps/settlement` have the same `tsc` errors as before. All four in settlement are `@nestjs/schedule`, which is in `package.json` and the lockfile but not installed in this checkout's `node_modules`; `npm ci` would fix that.
+- **A live run against real Postgres, 20 of 20 checks.** Docker still wasn't running, so the run used PGlite with all 27 migrations, and the real services. It checked:
+  - that `PURCHASE_PAYMENT_METHOD_NAMES` matches the methods `config.PaymentMethod` gives `PURCHASE`;
+  - the real enqueuer, on the engine seed's four windows and two wildcard merchants: runs for QRIS and DIRECTEWALLET only, no error, and nothing new on later ticks. The enqueuer as it was before this change logged one `TRANSFERBANK` error per merchant on the same data;
+  - retire refused for windows in force, an upcoming window, a window plus a fee, and an already-retired provider, and allowed once the windows were closed through the real window upsert;
+  - `provider-names` against the table;
+  - `permissions/me` for each role, and over HTTP.
+
+**The API picture now:** unchanged for the 66 frontend calls. Backend routes nothing calls: 7, adding `GET super-admin/provider-names` and `GET permissions/me` until the frontend switches to them.
+
+**Also updated with this block:**
+- in this doc: §2 rows 2 and 59, D8, D9's role table, D34, D35 and §7;
+- in `new-task-backend.md`: the header, Progress, Summary, B2's role table, B17, B24, B25, B26, the Suggested order, Open decisions and Appendix A.
+
+---
+
 ## Update — 2026-12-02 backend (second change): resolve a stuck payout, and list them (B10, items 2 and 3)
 
 This is the manual half of B10 in [new-task-backend.md](new-task-backend.md), item 6 of its Suggested order. A payout the provider never confirmed used to stay PENDING with its money held in RESERVED for good. Now an admin can find those payouts and record what really happened, and the reservation follows.
@@ -1296,7 +1371,7 @@ Two more columns since the last pass: **Issue & Responsible** (populated only wh
 | # | Method | Path | Legacy module | Frontend caller | Role | Status | Issue & Responsible | Request Body / Requirement |
 |---|---|---|---|---|---|---|---|---|
 | 1 | POST | `login` | `auth` | `postLogin` | Public | ✅ Matches | — | — |
-| 2 | GET | `permissions` | `permissions` | `getPermissionByAuthInfo`, `fetchPermissionAll` | Any authenticated (see D8) | ✅ Matches | — | — |
+| 2 | GET | `permissions` | `permissions` | `getPermissionByAuthInfo`, `fetchPermissionAll` | Any authenticated (see D8) | ✅ Matches | **2026-12-03:** `GET permissions/me` exists (B17), the caller's own role's rows. **Frontend:** point `getPermissionByAuthInfo()` at it. This route becomes admin-only once that is done (D8) | — |
 | 3 | GET | `permissions/:id` | `permissions` | `fetchPermissionById` | Any authenticated | ✅ Matches | — | — |
 | 4 | GET | `user/profile` | `users` | `getUserProfile` | Any authenticated (own profile) | ✅ Matches. Since `4d1a0f8` (2026-11-13) the `agent` and `merchant` blocks also carry `bankCode` | None for the GET itself. **Updated 2026-11-24:** the edit-profile and change-password UI that used to hide behind "no such route exists" is live again, against the frontend's own mock - see rows 65-66 (new) | — |
 | 5 | POST | `user/admin/register-merchant` | `users` | `createMerchant` | Backend `@Roles`: `MERCHANT_REGISTRAR_ROLES` = `SUPER_ADMIN`, `ADMIN` (2026-11-30; AGENT removed). Frontend route `/acc-management/create-merchant` grants the same two | ✅ **Fixed 2026-11-30** — frontend sends a real password (D29 part 1) and gates the route to `SUPER_ADMIN`/`ADMIN`; the backend now admits exactly those two | None. An AGENT gets a 403. No `AgentShareholder` row is written at registration any more; an admin adds shareholders on the merchant's shareholder tab. New merchants still receive the default `FOLLOW_UPSTREAM` policy (D24) | — (body unchanged; `password` is now a real value, not a hardcoded string) |
@@ -1483,7 +1558,7 @@ New `SuperAdminController` (`apps/dashboard/src/super-admin`). It has no legacy 
 | 56 | POST | `super-admin/base-fee` | *(none — new)* | `upsertSuperAdminBaseFees` — **matches; add and edit (2026-11-23)** | `SUPER_ADMIN` (enforced) | ✅ Fixed (`18ee3dc`, 2026-11-06) | **Done (D35 #2, `4b60f52`).** The Super Admin > Base Fees screen sends `isActive` as a JSON boolean (settling D25) and money/percentage as decimal strings. It can also add a triple: the provider comes from row 60's active rows, and the method from `common/div?div=PAYMENT_METHOD_<type>`, which applies the same `transactionTypes` rule as this POST. It warns when the triple already exists or is soft-deleted, and confirms before a save restores a deleted row. A retired provider's rows are refused here (`provider 'X' is not configured`); the screen doesn't lock them yet (frontend, optional). See D25 for the full rejection table | Array of `UpsertBaseFeeDto { providerName, paymentMethodName, transactionType, isActive: boolean, feeProviderFixed: "1000.00", feeProviderPercentage: "0.7250" }`. `isActive` must be a real JSON boolean |
 | 57 | GET | `super-admin/base-fee` | *(none — new)* | `getSuperAdminBaseFees` — **matches (2026-11-20)** | `SUPER_ADMIN` (enforced) | ✅ Live (`18ee3dc`; `isActive`/`deletedAt` added `1f8fda1`) | Use only on an admin fee-config screen; `fee/config` (row 19) stays the operational read | — returns `BaseFeeDto[]` **including inactive and soft-deleted** rows |
 | 58 | POST | `super-admin/provider` | *(none — new)* | `upsertSuperAdminProviders` — **matches (2026-11-23)** | `SUPER_ADMIN` (enforced) | ✅ Live (`5e44ef6`, 2026-11-09) | **Done (D35 #1, `1b0b039`).** Activates or reactivates a partner (D27). Required before any base fee or settlement window can be created for that partner in production. The Super Admin > Providers screen re-activates a retired row and, through Activate New Provider, activates a partner that was never configured. It offers `ProviderNameEnum` minus `INTERNAL`, less the names row 60 already returns. **2026-11-29:** its hand-kept copy of the enum is missing `SBI` and `NOBU` (`7bd58d8`, `79ed2bf`), so neither can be activated from the screen yet (D35) | Array of `{ name: ProviderNameEnum }` |
-| 59 | POST | `super-admin/provider/retire` | *(none — new)* | `retireSuperAdminProviders` — **matches (2026-11-20)** | `SUPER_ADMIN` (enforced) | ✅ Live (`b711389`, 2026-11-09) | Refused (422 naming the fee codes) while the provider still has an active base fee; `INTERNAL` is always refused (D27). The screen disables Retire for `INTERNAL` and shows the fee-code refusal. Retiring leaves the partner's settlement windows in force (see the 2026-11-20 block). It also blocks every later window write for that provider (row 61), so its windows have to be closed **before** retiring. Since `72b523f` the screen's confirm says so and names how many windows are in force | Array of `{ name: ProviderNameEnum }` |
+| 59 | POST | `super-admin/provider/retire` | *(none — new)* | `retireSuperAdminProviders` — **matches (2026-11-20)** | `SUPER_ADMIN` (enforced) | ✅ Live (`b711389`, 2026-11-09) | Refused (422 naming the fee codes) while the provider still has an active base fee; `INTERNAL` is always refused (D27). The screen disables Retire for `INTERNAL` and shows the fee-code refusal. Retiring leaves the partner's settlement windows in force (see the 2026-11-20 block). It also blocks every later window write for that provider (row 61), so its windows have to be closed **before** retiring. Since `72b523f` the screen's confirm says so and names how many windows are in force. **Since 2026-12-03 (B25) the backend refuses it too:** a 422 naming each window in force or upcoming | Array of `{ name: ProviderNameEnum }` |
 | 60 | GET | `super-admin/provider` | *(none — new)* | `getSuperAdminProviders` — **matches (2026-11-20)** | `SUPER_ADMIN` (enforced) | ✅ Live (`5e44ef6`) | `common/div?div=PROVIDER` (row 18) stays the dropdown read | — returns `ProviderDto { name, createdAt, deletedAt }[]`, retired included |
 | 61 | POST | `super-admin/settlement-window` | *(none — new)* | `upsertSettlementWindows` — **matches; one follow-up (D35)** | `SUPER_ADMIN` (enforced) | ✅ Fixed 2026-11-09 (`b4e10c4`; it was a 500 on every request from `3a776b2`) | **Frontend (D35), one follow-up.** The Super Admin > Settlement Windows screen (`e8fc4da`) has Add, Correct, Replace and Close. Replace sends the closing entry and the new row in one batch. Correct resends `effectiveFrom`, `effectiveTo`, `settlementTime` and, since `4b60f52`, `timezone`. Also since `4b60f52`: the label's value is upper-cased, and Close says when it removes a purchase method's last in-force window. Since `f91ce2c`, the modal warning and the table banner compare effective periods, as your overlap check does, so a future-dated overlap warns too. The banner still counts an overlap that has already ended (D35). **Retired providers (2026-11-23):** `assertSettlementWindowsAreUsable()` refuses a retired provider, so its windows can't be closed after a retire (row 59). Since `72b523f` the screen locks those rows. **Background, more valuable since `5c7ffad` (2026-11-11):** Production now starts with **no** windows for any partner, so `FOLLOW_UPSTREAM` resolves nothing until rows are posted here. This is the API the frontend's parked `UpstreamSettlementWindow` screen was waiting for. The POST is an upsert on `(providerName, paymentMethodName, label, effectiveFrom)`: the same key corrects a row, and a new `effectiveFrom` is a new schedule. Don't offer `businessDaysOnly: true` (422). Show overlap errors against `label` (D26). The full rejection list is in the 2026-11-11 update block. **Settleability (2026-11-16, from `e383917`):** the API accepts several windows on one payment method, but settlement resolves by method alone, so a method with more than one in-force window — across providers too — is skipped and cannot settle under `FOLLOW_UPSTREAM` today. A screen should warn before saving a second in-force window for a method. **Correcting and replacing (2026-11-17, from `upsertSettlementWindow`):** unlike D32, an omitted optional field is **reset**, not kept — the update writes `effectiveTo ?? null`, `settlementTime ?? null` and `timezone ?? SETTLEMENT_TIMEZONE` — so an edit must resend the row's own `effectiveTo`/`settlementTime`, or it re-opens a closed window. A new `effectiveFrom` does not close the old row either: the overlap check needs **both** the hours and the effective periods to overlap, so a new schedule whose hours overlap the still-open old row is a 422 on `[i].label` ("already stored") unless the same batch also closes the old row. **Purchase methods only (2026-11-19, 10b):** settlement claims `PurchaseTransaction` alone, so a window on a non-purchase method (`TRANSFERBANK`, `TRANSFEREWALLET_*`) never settles anything. Under a `'*'` `FOLLOW_UPSTREAM` policy, a payout rail with two windows also logs an enqueuer error every tick. A screen should mark such windows as unused; `common/div?div=PAYMENT_METHOD_PURCHASE` lists the three purchase methods | Array of `UpsertSettlementWindowDto { providerName, paymentMethodName, label: /^[A-Z][A-Z0-9_]{1,23}$/, windowStart: "HH:MM", windowStartDayOffset: -1\|0, windowEnd: "HH:MM", settlementOffset: 0-31, settlementTime?: "HH:MM"\|null, businessDaysOnly: false, timezone?, effectiveFrom: ISO, effectiveTo?: ISO\|null }` |
 | 62 | GET | `super-admin/settlement-window` | *(none — new)* | `getSettlementWindows` — **matches (2026-11-20)** | `SUPER_ADMIN` (enforced) | ✅ Live (`3a776b2`) | Returns derived `window`/`releases` display strings, so no client-side formatting is needed. A dev database has the four seeded windows; a production one starts empty (`5c7ffad`) | — returns `SettlementWindowDto[]` (`id`, provider/method/label, the time fields, `timezone`, `businessDaysOnly`, `effectiveFrom`/`effectiveTo` as `+07:00` ISO, `deletedAt`, `window`, `releases`), retired included, newest schedule first per rail |
@@ -1676,7 +1751,7 @@ Thirty-six entries (D1–D36), each a real defect or ambiguity found while readi
   - the provider list is missing `SBI` and `NOBU`;
   - the overlap banner still counts overlaps that have already ended.
 
-  Nothing in it needs a backend change. A provider-list endpoint would prevent the first from recurring.
+  Nothing in it needs a backend change. A provider-list endpoint would prevent the first from recurring; it exists since 2026-12-03 (`GET super-admin/provider-names`, B24).
 - **D25**'s one caller-side change landed with the same screens (`e8fc4da`), so it is settled.
 - **D22** is settled (2026-12-02). Manual balance adjustment is built (B12): `POST` and `GET balance/adjustment`, admin-only, with a mandatory reason and the history. Its read side and the admin profit view were done earlier.
 - **D36**, added 2026-11-24, is settled (2026-12-01). Both self-service routes are built (B11), with the three 2026-11-29 corrections: a 422 rather than a 401 for a wrong current password, an email check that ignores the caller, and a minimum of 16, which applies to ADMIN as well as SUPER_ADMIN.
@@ -1686,9 +1761,9 @@ Thirty-six entries (D1–D36), each a real defect or ambiguity found while readi
 | # | What | Who acts | Why it matters |
 |---|---|---|---|
 | **D34** | Settlement doesn't honour a method's own policy while the merchant's `'*'` policy is `INSTANT`/`FIXED_DELAY`/`SCHEDULED` (build-order 10b), and it settles purchase methods only | **You:** fix the wildcard claim, either by skipping methods with their own policy or by fanning every mode out per method, and decide whether the policy POST should refuse non-purchase methods. **Frontend:** done (`d35773d`) — the tab warns, offers purchase methods only, and the `INSTANT` hint is fixed; remove the warning once your fix lands | A `'*'` `INSTANT` merchant with a `QRIS` delay is paid for QRIS within ten minutes: the early payout the design exists to prevent. Latent, because no merchant with that shape has purchases yet |
-| **D35** | The Super Admin screens can bring a partner live in production since `1b0b039`/`4b60f52`, and the retire-order and future-dated-overlap follow-ups are fixed (`72b523f`, `f91ce2c`). Two small items remain (2026-11-29): the provider list lacks `SBI`/`NOBU`, and the overlap banner counts overlaps that have already ended | **Frontend.** Add both names to `ACTIVATABLE_PROVIDER_NAMES`, marked as not yet integrated; drop overlaps whose end has passed. **You, optional:** a provider-list endpoint; refuse retire while in-force windows remain (2026-11-23 block) | Neither new provider can be activated from the screen. After a clash is fixed by closing one window, the banner keeps saying the method can't settle |
+| **D35** | The Super Admin screens can bring a partner live in production since `1b0b039`/`4b60f52`, and the retire-order and future-dated-overlap follow-ups are fixed (`72b523f`, `f91ce2c`). Two small items remain (2026-11-29): the provider list lacks `SBI`/`NOBU`, and the overlap banner counts overlaps that have already ended | **Frontend.** Add both names to `ACTIVATABLE_PROVIDER_NAMES`, marked as not yet integrated; drop overlaps whose end has passed. **You, optional:** both built 2026-12-03, `GET super-admin/provider-names` (B24) and the retire refusal (B25) | Neither new provider can be activated from the screen. After a clash is fixed by closing one window, the banner keeps saying the method can't settle |
 | **D10** | ~~`prisma migrate` unusable repo-wide~~ — **fixed**; one item remains | **You** | Decide how to baseline: the dev DB has tables (from `db push`) but no migration history |
-| **D8** | `GET permissions` serves two opposite needs from one URL | **You** + frontend dev | Every signed-in user gets the full admin menu client-side. UI-only, not a data breach |
+| **D8** | `GET permissions` serves two opposite needs from one URL. `GET permissions/me` is built (B17, 2026-12-03) | **Frontend:** point `getPermissionByAuthInfo()` at `/me`. **You, after that:** make `GET permissions` admin-only | Every signed-in user gets the full admin menu client-side. UI-only, not a data breach |
 
 > **D17, D18, D19, D23, D24, and D15 are settled.** D22 is settled too (2026-12-02): its read side and admin profit view were done earlier, and manual adjustment is built (B12). D21 is settled (2026-11-30): withdrawal writes are built, with `API` approval left to B31. D32 and its frontend half D33 are both settled. D34's frontend half is done; its backend half is open. D25 is settled (2026-11-20). D35's go-live gaps and both 2026-11-23 follow-ups are fixed; two small frontend items keep it open (2026-11-29). D3 and D29 are settled (2026-11-30). D36 is settled (2026-12-01): both self-service routes are built (B11).
 
@@ -1803,7 +1878,11 @@ The lib's barrel was also broken (it exported two files that never existed), so 
 
 **Decision**: keep legacy behaviour. The outcome (rejected login) is correct; only the status code differs. Noted so the Swagger contract isn't mistaken for enforced validation.
 
-### D8 — `GET permissions` serves two different needs → **kept as legacy, flag raised**
+### D8 — `GET permissions` serves two different needs → **half done 2026-12-03: `GET permissions/me` is built (B17); `GET permissions` turns admin-only once the frontend switches**
+
+> **2026-12-03 (B17):** `GET permissions/me` returns the rows assigned to the caller's role, the same shape as `GET permissions`. A row with no role goes to nobody. `GET permissions` is unchanged for now.
+> - **Frontend:** point `getPermissionByAuthInfo()` at `/me`. `fetchPermissionAll()` stays on `GET permissions`.
+> - **Backend, after that:** make `GET permissions` (and `/:id`) admin-only.
 
 The frontend calls this one endpoint from two places with opposite intentions:
 
@@ -1832,6 +1911,7 @@ Every list below is a constant in `apps/dashboard/src/auth/auth.constant.ts`, na
 | `POST user/admin/register-merchant` | `MERCHANT_REGISTRAR_ROLES` | SUPER_ADMIN, ADMIN (**no AGENT**, D29 part 3) | — |
 | `POST user/admin/register-agent` | `AGENT_ADMIN_ROLES` | SUPER_ADMIN, ADMIN | — |
 | `GET permissions`, `GET permissions/:id` | `DASHBOARD_ROLES` (class) | all four; see D8 | — |
+| `GET permissions/me` (B17, 2026-12-03) | `DASHBOARD_ROLES` (class) | all four | the caller's own role's rows |
 | `GET agent-detail`, `PATCH agent-detail/update/:userId` | `AGENT_ADMIN_ROLES` | SUPER_ADMIN, ADMIN | — |
 | `GET agent-detail/dropdown` | `DASHBOARD_ROLES` | all four | MERCHANT: its shareholders; AGENT: itself and its co-shareholders |
 | `GET agent-detail/:userId`, `GET agent/:agentId/merchants`, `GET balance/agent/:agentId` | `AGENT_READ_ROLES` | SUPER_ADMIN, ADMIN, AGENT | AGENT: itself only |
@@ -1850,7 +1930,7 @@ Every list below is a constant in `apps/dashboard/src/auth/auth.constant.ts`, na
 | `POST transactions/*/refresh-status`, `/notify-merchant`, `transactions/topup/approve`, `/reject`, `transactions/withdraw/approve`, `/reject` (`resend-callback` removed in B9) | `TRANSACTION_OPERATOR_ROLES` | SUPER_ADMIN, ADMIN | — |
 | `POST transactions/disbursement/resolve`, `GET transactions/disbursement/stuck` (B10, 2026-12-02) | `TRANSACTION_OPERATOR_ROLES` | SUPER_ADMIN, ADMIN | — |
 | `settlement/*`: `settled`, `unsettled` (`settle` removed in B8) | `TRANSACTION_OPERATOR_ROLES` (class) | SUPER_ADMIN, ADMIN | — |
-| `super-admin/*` | `ROLE.SUPER_ADMIN` (class) | SUPER_ADMIN | — |
+| `super-admin/*`, including `GET super-admin/provider-names` (B24, 2026-12-03) | `ROLE.SUPER_ADMIN` (class) | SUPER_ADMIN | — |
 | `POST user/change-password`, `PATCH user/profile` (rows 65-66, B11, 2026-12-01) | `DASHBOARD_ROLES` | all four | own account only |
 
 **`GET fee/config` still admits MERCHANT.** The frontend's merchant config page loads it for every role as a fallback list (`config-merchant-provider/index.tsx`), so refusing it would put a 403 on that page. It does let a merchant read every provider's base rates. Drop MERCHANT from `BASE_FEE_READ_ROLES` once the frontend loads it for admins only.
@@ -3530,7 +3610,7 @@ It is latent: the only UAT merchant with both shapes (merchant 28) has no purcha
 **Fix — backend (your call):**
 
 - Make a `'*'` run skip methods that have their own policy in force, or fan every `'*'` mode out per method as `FOLLOW_UPSTREAM` already is.
-- Restrict the fan-out to purchase methods. This is 10b's narrow fix, and it also silences the `TRANSFERBANK` error on every tick.
+- Restrict the fan-out to purchase methods. This is 10b's narrow fix, and it also silences the `TRANSFERBANK` error on every tick. ✅ **Done 2026-12-03 (B26):** `runsFor()` fans a `'*'` `FOLLOW_UPSTREAM` policy out over `PURCHASE_PAYMENT_METHOD_NAMES` only. The first item, the wildcard claim itself, is still open (B14).
 - **Question:** should `POST merchant/:merchantId/settlement-policy` refuse a non-purchase `paymentMethodName`? The base-fee POST already checks transaction types.
 
 **Related, no action (10a):** a new policy skips any boundary before its `effectiveFrom`. So a `FOLLOW_UPSTREAM` merchant can sit at a large PENDING with no AVAILABLE until the provider's next settlement time. That is correct, and worth a line in the tab's hint (an optional frontend item, still open as Optional A in `new-task.md`).
@@ -3546,6 +3626,8 @@ It is latent: the only UAT merchant with both shapes (merchant 28) has no purcha
 > - items 5 and 6 are new this pass: the provider list lacks `SBI`/`NOBU`, and the overlap banner counts overlaps that have already ended.
 >
 > A partner can be brought live in production from the UI alone.
+>
+> **2026-12-03:** both optional backend ideas at the end of this section are built. `GET super-admin/provider-names` (B24) lists the enum, so item 5's copy can go, and retire is refused while a window is in force or upcoming (B25), which covers item 4's ordering.
 
 Found 2026-11-20, comparing frontend `e8fc4da` with `apps/dashboard/src/super-admin` at `9ea132f`.
 - Every call the five screens make matches its DTO and service.
@@ -3618,9 +3700,9 @@ Found 2026-11-20, comparing frontend `e8fc4da` with `apps/dashboard/src/super-ad
 - `overlapStartByMethod` keeps any pair whose effective periods ever overlapped. After an admin resolves a clash by closing one window (`effectiveTo` = now), the pair still overlapped in the past, so the banner keeps its present-tense "can't settle" warning for good.
 - Fix: drop a pair once `min(aEnd, bEnd) <= now`.
 
-**Nothing for the backend.** Two optional ideas, not defects:
-- an endpoint that lists `ProviderNameEnum` would spare the frontend its copy of the names (item 5 is the first time it drifted);
-- `assertProvidersCanRetire()` could refuse a provider that still has an in-force or upcoming window, as it already does for active base fees. That would make item 4's ordering the backend's error message (2026-11-23 block).
+**Nothing for the backend.** Two optional ideas, not defects, both built 2026-12-03:
+- an endpoint that lists `ProviderNameEnum` would spare the frontend its copy of the names (item 5 is the first time it drifted). ✅ `GET super-admin/provider-names` (B24);
+- `assertProvidersCanRetire()` could refuse a provider that still has an in-force or upcoming window, as it already does for active base fees. That would make item 4's ordering the backend's error message (2026-11-23 block). ✅ Built (B25).
 
 ---
 
@@ -3706,7 +3788,7 @@ The output carries a `DO NOT EDIT` banner. Edit the source schemas, then re-run.
 - [x] Schema merge automated (`prisma:merge:dashboard`); Money/Percentage precision synced from the source schemas
 - [x] `libs/date-time` removed, `DateHelper` moved into the dashboard
 - [x] **`user`** — `GET user/profile`, `POST user/admin/register-merchant`, `POST user/admin/register-agent` (endpoints 4-6); since 2026-12-01 also `PATCH user/profile` and `POST user/change-password` (rows 65-66, B11)
-- [x] **`permission`** — `GET permissions`, `GET permissions/:id` (endpoints 2-3)
+- [x] **`permission`** — `GET permissions`, `GET permissions/:id` (endpoints 2-3); since 2026-12-03 also `GET permissions/me` (B17), which the frontend hasn't switched to yet
 - [x] **`agent-detail`** — list, dropdown, by-userId, update (endpoints 7-10)
 - [x] **`merchant-detail`** — paginated list + filter, dropdown, by-userId, update (endpoints 11-14)
 - [x] **`merchant-signature`** — secret rotation, webhook URL registration (endpoints 15-16)

@@ -1,6 +1,6 @@
 # Backend Tasks for a Complete Dashboard Integration
 
-**As of:** 2026-12-02 · **Backend:** `pg-backend` `89e8987`, plus B10's manual half · **Frontend:** `PG-Dashboard` `9d15eaf` (B11, B8 and B9 checked against `c570928`)
+**As of:** 2026-12-03 · **Backend:** `pg-backend` `0c21bc4`, plus item 7 of the Suggested order (B26, B25, B24, B17) · **Frontend:** `PG-Dashboard` `9d15eaf` (B11, B8 and B9 checked against `c570928`)
 
 **Progress:**
 - **Done 2026-11-30:** B1–B7, checked against frontend `9d15eaf`. B7 is done for `MANUAL` approval; `API` approval became a task of its own, B31.
@@ -13,7 +13,14 @@
   Checked against the frontend's buttons at `c570928`. Committed in `d6a5f2a`, with its docs in `e6203b0`.
 - **Reordered 2026-12-02:** the [Suggested order](#suggested-order) now starts with the tasks that need no decision from the backend dev. Everything else is in [Open decisions](#open-decisions), each with the question it waits on.
 - **Done 2026-12-02:** B12, manual balance adjustment: `POST` and `GET balance/adjustment`, SUPER_ADMIN and ADMIN only. Run against a real Postgres (PGlite, every migration), 21 of 21 checks. Committed in `63fd40f`, with its docs in `89e8987`.
-- **Done 2026-12-02:** B10's manual half, items 2 and 3: `POST transactions/disbursement/resolve` and `GET transactions/disbursement/stuck`, SUPER_ADMIN and ADMIN only. Run against a real Postgres (PGlite, every migration), together with `apps/transaction`'s real payout callback, 20 of 20 checks. B10 stays open for item 1 and refresh-status. Not yet committed when this was written.
+- **Done 2026-12-02:** B10's manual half, items 2 and 3: `POST transactions/disbursement/resolve` and `GET transactions/disbursement/stuck`, SUPER_ADMIN and ADMIN only. Run against a real Postgres (PGlite, every migration), together with `apps/transaction`'s real payout callback, 20 of 20 checks. B10 stays open for item 1 and refresh-status. Committed in `40816da`, with its docs in `0c21bc4`.
+- **Done 2026-12-03:** item 7 of the Suggested order, the small routes and guards:
+  - **B26:** a `'*'` `FOLLOW_UPSTREAM` policy fans out over purchase methods only;
+  - **B25:** retiring a provider is refused while it has a settlement window in force or upcoming;
+  - **B24:** `GET super-admin/provider-names`;
+  - **B17:** `GET permissions/me`.
+
+  Run against a real Postgres (PGlite, every migration), 20 of 20 checks. Not yet committed when this was written.
 - **Committed and pushed:** B1–B3 in `9201475`, B4–B7 in `ca09b82`.
 - **Re-checked after the push (2026-11-30), backend `19af703` against frontend `9d15eaf`:**
   - every frontend call was matched again, with the same result as the Summary below;
@@ -22,7 +29,7 @@
 - **Verified live, 2026-11-30:** B4–B7 ran against a real database (a throwaway copy built from every migration and the dev seeds). 61 of 61 checks passed, including two approvals at the same instant, and 30 existing routes still answer. The full list is in `dashboard-migration.md`'s 2026-11-30 (second change) block.
 - **Deferred:** B13, file upload, as decided on 2026-11-30.
 - **Not compared yet:** the frontend's three commits after `9d15eaf` (`59fbea8`, `27435c2`, `c570928`). By their messages they answer its To do #1–#3: the D21 withdrawal body, the top-up `nominal` as a string, and PENDING-only top-up buttons. The next comparison checks them.
-- **Remaining:** 19 of the 31 tasks are open.
+- **Remaining:** 15 of the 31 tasks are open.
 
 Each finished task has a ✅ block under its heading with what was built and where it differs from the plan.
 
@@ -50,7 +57,7 @@ The full call-by-call matrix is in [Appendix A](#appendix-a--every-frontend-call
 | ✅ Route exists and works | 57 | Shape checked in earlier passes (`dashboard-migration.md` §2); 6 of them since 2026-11-30 (B4–B7), and 4 since 2026-12-01 (B11, and B9's two notify-merchants) |
 | 🟡 Route exists but is not built | 2 | `refresh-status` on purchases and disbursements: 422 `NOT_IMPLEMENTED` until B10 |
 | ❌ No route at all | 7 | 404 today. Four are reconciliation, out of dashboard scope per D5. Three were removed on 2026-12-01: B8's settle and B9's two resend-callbacks, whose buttons the frontend removes |
-| Backend route nothing calls | 5 | `GET merchant/:merchantId/interval` (leftover), and B12's and B10's two routes each, until the frontend builds their screens |
+| Backend route nothing calls | 7 | `GET merchant/:merchantId/interval` (leftover); B12's and B10's two routes each, until the frontend builds their screens; and B24's `GET super-admin/provider-names` and B17's `GET permissions/me`, until the frontend switches to them |
 
 **Done 2026-11-30, the three P0s:**
 - **B1:** every read is limited to the caller. A MERCHANT sees itself, an AGENT itself and its merchants; anyone else's id is a 403.
@@ -73,6 +80,12 @@ The full call-by-call matrix is in [Appendix A](#appendix-a--every-frontend-call
 **Done 2026-12-02, manual balance adjustment (B12):** an admin corrects any holder's balance, bucket by bucket, with a mandatory reason, and reads the history. No bucket goes below zero, and a reservation a PENDING payout or withdrawal still holds can't be released this way.
 
 **Done 2026-12-02, stuck payouts (B10, items 2 and 3):** an admin resolves a PENDING payout as SUCCESS or FAILED, with a mandatory reason, and it moves the same money a provider callback would. A list shows payouts PENDING longer than N hours. A late callback can no longer settle a payout a second time.
+
+**Done 2026-12-03, small routes and guards (B26, B25, B24, B17):**
+- Settlement no longer fans a wildcard policy out onto payout rails, which ends an error logged 144 times a day per merchant.
+- Retiring a provider is refused while it has a settlement window in force or upcoming.
+- `GET super-admin/provider-names` serves the provider enum, so the frontend needs no copy of it.
+- `GET permissions/me` serves the caller's own permissions, for the menu.
 
 The biggest gaps left, in order:
 
@@ -101,16 +114,16 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 | B14 | Settlement: honour a method's own policy under a non-`FOLLOW_UPSTREAM` `'*'` (D34) | P1 | Settlement correctness | Open |
 | B15 | Settlement: resolve a provider per run before a second QRIS provider goes live | P1 | Settlement correctness | Open |
 | B16 | Finish SBI and NOBU before they can be activated | P1 | New providers | Open |
-| B17 | Split `GET permissions` into management and "mine" (D8) | P2 | Contract | Open |
+| B17 | Split `GET permissions` into management and "mine" (D8) | P2 | Contract | ✅ Done 2026-12-03 (`/me` built; `GET permissions` turns admin-only after the frontend switches) |
 | B18 | Settlement run/batch history read endpoints | P2 | Missing feature | Open |
 | B19 | Excel export (Step 13) and statement comparison (Step 14) | P2 | Missing feature | Open |
 | B20 | Reconciliation app (D5): the four calls the frontend makes | P2 | Out of dashboard scope | Open |
 | B21 | Merchant-scoped read of its own settlement terms (D33 question 1) | P2 | Decision + route | Open |
 | B22 | Retire or remove a mistaken settlement-policy row (D33 question 2) | P2 | Decision + route | Open |
 | B23 | Allow clearing a merchant's shareholders to none? (D31 question) | P2 | Decision | Open |
-| B24 | Endpoint that lists `ProviderNameEnum` | P2 | Contract | Open |
-| B25 | Refuse retiring a provider that still has in-force windows | P2 | Guard | Open |
-| B26 | Restrict the `'*'` `FOLLOW_UPSTREAM` fan-out to purchase methods | P2 | Settlement noise | Open |
+| B24 | Endpoint that lists `ProviderNameEnum` | P2 | Contract | ✅ Done 2026-12-03 |
+| B25 | Refuse retiring a provider that still has in-force windows | P2 | Guard | ✅ Done 2026-12-03 |
+| B26 | Restrict the `'*'` `FOLLOW_UPSTREAM` fan-out to purchase methods | P2 | Settlement noise | ✅ Done 2026-12-03 |
 | B27 | Should the policy POST refuse non-purchase methods? | P2 | Decision | Open |
 | B28 | Notifications: build an endpoint, or agree the bell goes | P2 | Decision | Open |
 | B29 | Business-day calendar (`businessDaysOnly`) | P2 | Missing feature | Open |
@@ -202,7 +215,7 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 | `transactions/*/refresh-status`, `/notify-merchant`, `transactions/disbursement/resolve` and `/stuck` (B10), `transactions/topup/approve`, `/reject`, `transactions/withdraw/approve`, `/reject`, `settlement/*` (`resend-callback` and `settlement/settle` removed in B8–B9) | SUPER_ADMIN, ADMIN (`TRANSACTION_OPERATOR_ROLES`). Top-up approve and reject since B5 |
 | `transactions/topup` (create, B4) | MERCHANT (`TOPUP_REQUESTER_ROLES`), holder from the token. Decided with B4: no agent top-ups, and no admin creating one on a merchant's behalf |
 | `transactions/withdraw` (create, B6) | MERCHANT, AGENT (`WITHDRAW_REQUESTER_ROLES`), holder from the token. No admin creating one on someone's behalf |
-| `common/div`, `permissions`, `permissions/:id`, `user/profile` (GET, and PATCH since B11), `user/change-password` (B11) | all four (`DASHBOARD_ROLES`; keeps machine principals out). See B17 for `permissions` |
+| `common/div`, `permissions`, `permissions/:id`, `permissions/me` (B17), `user/profile` (GET, and PATCH since B11), `user/change-password` (B11) | all four (`DASHBOARD_ROLES`; keeps machine principals out). See B17 for `permissions` |
 | `auth-info` | none, exempt: any signed-in caller, echoing its own token |
 
 - **Done when:** each route has a role gate, and a test shows a wrong-role token gets 403.
@@ -657,13 +670,24 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
   - `SBI_CALLBACK_ALLOWED_IPS`;
   - the `RC:31` reversal path.
 - **NOBU (`79ed2bf`):** auth and signature only. `PurchaseQrisService.route()` handles MOTIONPAY only, so a merchant routed to NOBU fails with `No payin client for routed provider`.
-- **Done when:** each provider passes its UAT flow. Then tell the frontend, so it can drop the "not integrated yet" caution.
+- **Done when:** each provider passes its UAT flow. Then remove it from `PROVIDERS_NOT_YET_INTEGRATED` in `@app/microservice`: since B24, that turns its `integrated` flag in `GET super-admin/provider-names` true, which is what the frontend's "not integrated yet" caution should read.
 
 ---
 
 ## P2 — backlog, decisions and hygiene
 
 ### B17. Split `GET permissions` into management and "mine" (D8)
+
+> **✅ Done 2026-12-03, the backend half.** `GET permissions` stays open to every role until the frontend switches.
+>
+> - **What was built:** `GET permissions/me` in `modules/permission/permission.controller.ts`, declared before `:id` so "me" isn't read as an id; `PermissionService.findMine`.
+> - **What it returns:** the rows whose `roleId` is the caller's role, from the verified token, live rows only, in id order. The shape is `GET permissions`'s.
+> - **A row with no role is left out.** A permission is a standalone row that gets assigned to a role separately (`legacy-microservices.md`), and `roleId` also goes null when its role is deleted (`ON DELETE SET NULL`). Either way it is assigned to nobody.
+> - **Unchanged:** `GET permissions` and `GET permissions/:id`, still `DASHBOARD_ROLES`.
+> - **Still to do:**
+>   1. the frontend points `getPermissionByAuthInfo()` at `/me`;
+>   2. then `GET permissions` and `/:id` become admin-only. Doing it the other way round leaves every agent and merchant session with no menu.
+> - **Tests:** `permission.spec.ts`, 10 tests, including all three routes through Nest's router over HTTP. Live against PGlite: each role gets its own rows, and the deleted and unassigned rows go to nobody.
 
 - `GET permissions` returns every permission row to every caller. The frontend uses the same URL both to build the signed-in user's ability (menu) and for "all permissions".
 - Add `GET permissions/me`, scoped to the caller's role, and keep `GET permissions` admin-only for management. The frontend then points `getPermissionByAuthInfo()` at `/me`.
@@ -722,16 +746,54 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 
 ### B24. Endpoint that lists `ProviderNameEnum`
 
+> **✅ Done 2026-12-03.**
+>
+> - **What was built:** `GET super-admin/provider-names`, SUPER_ADMIN only like the rest of `super-admin/*`; `SuperAdminService.findAllProviderName` and `ProviderNameDto` (`super-admin/dto/provider.dto.ts`).
+> - **What it returns:** one row per `ProviderNameEnum` name except `INTERNAL`, in enum order: `{ name, configured, active, integrated }`.
+>   - `configured`: a `config.Provider` row exists, active or retired. These are the names `GET super-admin/provider` returns.
+>   - `active`: configured and not retired.
+>   - `integrated`: false for the names in `PROVIDERS_NOT_YET_INTEGRATED`, a new list next to the enum in `@app/microservice`: SBI and NOBU, until B16.
+> - **Differences from the plan:**
+>   - **A route, not a `common/div` value,** as Open decisions part 2 said.
+>   - **`active` was added,** so the screen can tell a retired provider from one never configured without a second call.
+>   - **`INTERNAL` is left out.** It can be neither activated nor retired.
+> - **For the frontend:** build Activate New Provider's options from the rows where `configured` is false, and its caution from `integrated`. Then drop `ACTIVATABLE_PROVIDER_NAMES` and `PROVIDERS_NOT_YET_INTEGRATED`.
+> - **Tests:** 3 in `super-admin.service.spec.ts`. Live against PGlite, the flags matched the table.
+
 - The frontend keeps a hand copy (`ACTIVATABLE_PROVIDER_NAMES`) for Activate New Provider. It drifted the first time the enum grew (SBI, NOBU).
 - A `GET super-admin/provider-names` (or a `common/div` value), listing the enum with a "configured" flag, would end the copy. It could also carry an "integrated" flag for B16.
 
 ### B25. Refuse retiring a provider that still has in-force windows
+
+> **✅ Done 2026-12-03.**
+>
+> - **What was built:** a third query in `assertProvidersCanRetire()` (`super-admin/super-admin.service.ts`), beside the base-fee check: windows for the named providers that are not soft-deleted and whose `effectiveTo` is null or still ahead, so in force or upcoming.
+> - **The refusal:** a 422 `VALIDATION_FAILED` on `[i].name`, naming each window as `METHOD LABEL`, with `from <date>` for an upcoming one, and saying to close them by setting `effectiveTo`.
+>   - A provider with an active base fee as well gets both reasons in one message.
+>   - A provider retired before this guard, with a window still in force, is told to re-activate it, close the windows and retire it again.
+>   - Nothing is retired if any entry is refused, as before.
+> - **A gap it exposes:** an upcoming window can't be removed, only shortened, because `effectiveTo` must be after `effectiveFrom` and no route deletes a window. So a provider with an upcoming window can be retired only once that window has passed. It is B22's question, for windows; see Open decisions question 13.
+> - **Tests:** 7 in `super-admin.service.spec.ts`. Live against PGlite:
+>   - windows in force, an upcoming window, a window plus a fee, and an already-retired provider were each refused;
+>   - a provider retired once its windows were closed through the real window upsert.
 
 - Retiring leaves a provider's settlement windows in force (`inForceWindowsByMethod` has no provider filter), and afterwards the window upsert refuses that provider, so they can't be closed.
 - The frontend now tells admins to close windows first (`72b523f`).
 - Refusing retire while in-force or upcoming windows exist, as `assertProvidersCanRetire()` already does for active base fees, would make that the backend's rule.
 
 ### B26. Restrict the `'*'` `FOLLOW_UPSTREAM` fan-out to purchase methods
+
+> **✅ Done 2026-12-03.**
+>
+> - **What was built:** `runsFor()` in `apps/settlement/src/settlement/enqueuer.service.ts` filters the fan-out's methods through `isPurchasePaymentMethod`.
+> - **The list:** `PURCHASE_PAYMENT_METHOD_NAMES` in `@app/microservice`, which is QRIS, VIRTUALACCOUNT and DIRECTEWALLET. It is a hand copy of the methods `config.PaymentMethod` gives `PURCHASE`, because settlement has no config Prisma provider, as build-order finding 10b planned. The live run checks it against the table.
+> - **Unchanged:**
+>   - a policy that names a method itself, including a payout rail (B27);
+>   - a `'*'` policy in another mode, which still claims every method (B14).
+> - **Tests:** `enqueuer.service.spec.ts`, new, 16 tests; removing the filter fails three of them. Live against PGlite, on the engine seed's four windows:
+>   - the new enqueuer logged no error;
+>   - the one before it logged one `TRANSFERBANK` error per wildcard merchant per tick, for the same runs.
+> - **Note:** `@nestjs/schedule` is in `package.json` and the lockfile but not installed in this checkout, so the spec mocks it, and `apps/settlement`'s `tsc` errors are all that. `npm ci` fixes it.
 
 - Today it fans out over every method with a window, including payout rails. `TRANSFERBANK`'s `BATCH_1` / `BATCH_2` pair then logs an error per merchant per tick, 144 a day each, with nothing to settle.
 
@@ -805,11 +867,7 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 4. ✅ **B8 and B9 — done 2026-12-01.** Settle and resend-callback are removed, and notify-merchant is built. Refresh-status answers 422 until B10.
 5. ✅ **B12 — done 2026-12-02.** Admin-only `POST` and `GET balance/adjustment`. Beyond the plan, it refuses to release a reservation a PENDING payout or withdrawal still holds, and a second identical submit within a minute. A stuck payout therefore still needs item 6.
 6. ✅ **B10, the manual half — done 2026-12-02.** `POST transactions/disbursement/resolve` and `GET transactions/disbursement/stuck`. The payout movement builders are shared through `libs/balance`, and the payout callback's write is conditional on PENDING. Item 1 and refresh-status still wait for Open decisions question 1.
-7. **Small routes and guards: B26, B25, B24, B17.** Each is small, and each plan is already written under its heading.
-   - **B26:** fan a `'*'` `FOLLOW_UPSTREAM` policy out over purchase methods only (`runsFor()` in `apps/settlement/src/settlement/enqueuer.service.ts`). This ends 144 logged errors a day per merchant.
-   - **B25:** refuse retiring a provider with in-force or upcoming windows, next to `assertProvidersCanRetire()`.
-   - **B24:** `GET super-admin/provider-names`, with `configured`, and `integrated` false for SBI and NOBU until B16.
-   - **B17:** add `GET permissions/me` now. Make `GET permissions` admin-only only after the frontend switches, or every non-admin menu breaks.
+7. ✅ **Small routes and guards — done 2026-12-03.** B26's fan-out covers purchase methods only, B25 refuses retiring a provider with windows in force or upcoming, and B24's `GET super-admin/provider-names` and B17's `GET permissions/me` exist. `GET permissions` turns admin-only once the frontend has switched to `/me`.
 8. **B30, the items with no decision in them:**
    - the dev seed's `MOTIONPAY` / `QRIS` / `TOPUP` base fee;
    - the `INSTANT` `releases` wording in `settlement-policy.dto.ts`;
@@ -835,7 +893,7 @@ Each time a task lands, record it in `dashboard-migration.md` (§2 row status, a
 
 ## Open decisions
 
-**As of 2026-12-02.** Every open task appears either in the Suggested order (items 5–10) or here. B30 is split item by item.
+**As of 2026-12-03.** Every open task appears either in the Suggested order (items 8–10) or here. B30 is split item by item.
 
 Part 1 is the questions to answer; part 2 is what is being built without an answer, in case anything there should change first.
 
@@ -847,7 +905,7 @@ Part 1 is the questions to answer; part 2 is what is being built without an answ
 | 2 | B31 | Backend dev | Which provider pays a withdrawal approved by `API`? The fee was charged at create from the merchant's routed provider, so paying through another changes the real cost |
 | 3 | B14 | Backend dev | Confirm the fix: a `'*'` run skips methods with their own in-force policy (being built as item 10, held for review). Or fan every mode out per method, as `FOLLOW_UPSTREAM` does? |
 | 4 | Provider callbacks (B9 note) | Backend dev | Since `503a602`, the webhook services trust the callback body, and the IP allowlists are the only gate. Is that the intended design, or should the status re-read come back? Their comments still describe the re-read; item 8 fixes them either way |
-| 5 | B16 | Backend dev | Until SBI and NOBU are finished, should `POST super-admin/provider` refuse to activate them? Today only the frontend's "not integrated yet" caution stops an admin routing merchants to a provider that can't carry the money |
+| 5 | B16 | Backend dev | Until SBI and NOBU are finished, should `POST super-admin/provider` refuse to activate them? Today only the frontend's "not integrated yet" caution stops an admin routing merchants to a provider that can't carry the money. Since B24 the backend reports both as `integrated: false`, so a refusal would be one check against `PROVIDERS_NOT_YET_INTEGRATED` |
 | 6 | B16 | The providers, through the backend dev | SBI: base URL, a live capture to check the signature, callback IPs, the `RC:31` reversal path. NOBU: its payin API |
 | 7 | Merchant webhook URLs (B9 note) | Backend dev | Refuse private and link-local addresses at registration, `169.254.169.254` included? Both apps POST to whatever a merchant registers. A UAT setup that registers one would need an exception |
 | 8 | Merchant notifications (B9 note) | Backend dev | They go out unsigned. When does Step 13 of `merchant-signature-implementation.md` resume? |
@@ -855,8 +913,8 @@ Part 1 is the questions to answer; part 2 is what is being built without an answ
 | 10 | B30: credentials | Backend dev (an action, not a choice) | Have the MotionPay and Jatelindo credentials in git history since `7bd58d8` been rotated? |
 | 11 | B11 | Backend dev | A password change leaves issued tokens valid until they expire, because the JWT carries no password version. Acceptable, or should a change end the other sessions? |
 | 12 | B19, and B13 when it returns | Backend dev | Storage: MinIO, as Step 13 plans, and who provisions it? Does the reconciliation app (B20) take Step 14, the statement comparison? Step 14 also needs each upstream's export format |
-| 13 | B22 | Backend dev | Add a retire for a policy row that hasn't taken effect yet, or document the procedure? |
-| 14 | B27 | Backend dev | Refuse non-purchase methods on the policy POST, as the base-fee POST checks transaction types? Item 7's B26 removes the log noise either way |
+| 13 | B22 | Backend dev | Add a retire for a policy row that hasn't taken effect yet, or document the procedure? Settlement windows have the same gap: since B25, a provider with an upcoming window can't be retired until that window has passed, because a window can be shortened but not removed |
+| 14 | B27 | Backend dev | Refuse non-purchase methods on the policy POST, as the base-fee POST checks transaction types? B26 removed the noise from `'*'` policies; a policy that names a payout rail itself still logs it on every tick |
 | 15 | B30: D10 | Backend dev | How to baseline migrations on the dev database, which has tables from `db push` but no migration history? |
 | 16 | B30: callback principal | Backend dev | Give NOBU its own principal (e.g. `RESERVED_01`, id 6), instead of sharing `SYSTEM_05` with SBI? |
 | 17 | B30: `DEV_PROVIDERS` | Backend dev | Every dev reseed activates SBI and NOBU. Intended? |
@@ -877,10 +935,10 @@ Part 1 is the questions to answer; part 2 is what is being built without an answ
 | B12 (built 2026-12-02) | Refuse an adjustment that takes a bucket below zero, or that releases what a PENDING payout or withdrawal still holds in RESERVED. A move between buckets is two legs in one request. A second identical adjustment within a minute is a 409. MERCHANT, AGENT and INTERNAL holders, deleted ones included; any bucket, PENDING included; SUPER_ADMIN and ADMIN only; a reason is mandatory, evidence optional | `apps/dashboard` |
 | B10, items 2 and 3 (built 2026-12-02) | Resolve a payout to SUCCESS or FAILED with a mandatory reason, only while it is PENDING and only with a reservation; no minimum age. The reason goes into `metadata.manualResolution`, since `TransactionAudit` has no column for it. The merchant is notified automatically, as the callback does. The payout movement builders moved to `libs/balance`; the payout callback's update is conditional on PENDING, and a callback contradicting a recorded final status is logged as a warning | `apps/dashboard`, `libs/balance`, `apps/transaction` |
 | B14 | The smaller option, held for review (question 3) | `apps/settlement` |
-| B26 | The `'*'` `FOLLOW_UPSTREAM` fan-out covers purchase methods only | `apps/settlement` |
-| B25 | Retiring a provider is refused while it has in-force or upcoming windows | `apps/dashboard` |
-| B24 | A route, `GET super-admin/provider-names`, rather than a `common/div` value | `apps/dashboard` |
-| B17 | `GET permissions/me` first. `GET permissions` becomes admin-only only after the frontend switches | `apps/dashboard` |
+| B26 (built 2026-12-03) | The `'*'` `FOLLOW_UPSTREAM` fan-out covers purchase methods only, from a hand list in `@app/microservice` (`PURCHASE_PAYMENT_METHOD_NAMES`), since settlement can't read `config.PaymentMethod` | `apps/settlement`, `libs/microservice` |
+| B25 (built 2026-12-03) | Retiring a provider is refused while it has in-force or upcoming windows, in the same 422 as the base-fee refusal. An already-retired provider with a live window is told to re-activate, close and retire again | `apps/dashboard` |
+| B24 (built 2026-12-03) | A route, `GET super-admin/provider-names`, rather than a `common/div` value. `INTERNAL` left out; `configured`, `active` and `integrated` per name; the not-integrated list next to the enum in `@app/microservice` | `apps/dashboard`, `libs/microservice` |
+| B17 (built 2026-12-03) | `GET permissions/me` first, leaving out rows with no role. `GET permissions` becomes admin-only only after the frontend switches | `apps/dashboard` |
 | B30: fee cache | Deleting a merchant fee or shareholder clears its Redis entry too, after the commit | `apps/config` |
 | B30: Nobu token | Nobu's token is cached under `NOBU`, not `SBI` | `apps/transaction` |
 
@@ -888,7 +946,7 @@ Part 1 is the questions to answer; part 2 is what is being built without an answ
 
 ## Appendix A — every frontend call against the backend
 
-Generated from `src/api/*.ts` (frontend) and `apps/dashboard/src/**/*.controller.ts` (backend) at the commits above. The `@Roles` column was regenerated from the code on 2026-11-30, after B1–B3. The handler locations, roles and statuses were regenerated again after B4–B7, the same day, and the five `user/*` rows after B11, on 2026-12-01. The settlement and purchase/disbursement rows were regenerated after B8–B9, the same day. It names the role list the handler or its controller declares (a handler's own list wins); the lists' members are in B2's table and `auth/auth.constant.ts`. Before B1–B3, every route below except `super-admin/*`, the two registrations and settlement-policy was open to any logged-in user. Excluded: the frontend's own mock (`home/line`, `home/pie`, `notifications`, see B28) and the external region API (`emsifa.com/api-wilayah-indonesia`, called from the browser).
+Generated from `src/api/*.ts` (frontend) and `apps/dashboard/src/**/*.controller.ts` (backend) at the commits above. The `@Roles` column was regenerated from the code on 2026-11-30, after B1–B3. The handler locations, roles and statuses were regenerated again after B4–B7, the same day, and the five `user/*` rows after B11, on 2026-12-01. The settlement and purchase/disbursement rows were regenerated after B8–B9, the same day, and the `permissions` and `super-admin/*` handler lines after item 7, on 2026-12-03. It names the role list the handler or its controller declares (a handler's own list wins); the lists' members are in B2's table and `auth/auth.constant.ts`. Before B1–B3, every route below except `super-admin/*`, the two registrations and settlement-policy was open to any logged-in user. Excluded: the frontend's own mock (`home/line`, `home/pie`, `notifications`, see B28) and the external region API (`emsifa.com/api-wilayah-indonesia`, called from the browser).
 
 | # | Method | Path | Frontend caller | Backend handler | `@Roles` (2026-11-30) | Status |
 |---|---|---|---|---|---|---|
@@ -919,8 +977,8 @@ Generated from `src/api/*.ts` (frontend) and `apps/dashboard/src/**/*.controller
 | 25 | POST | `merchant/:id/provider` | `src/api/config-merchant.api.ts:17` | `upsertProvider` (`modules/config-merchant/config-merchant.controller.ts:79`) | `MERCHANT_TERMS_ROLES` | ✅ Exists |
 | 26 | GET | `merchant/:id/settlement-policy` | `src/api/merchant-settlement-policy.api.ts:7` | `findAllSettlementPolicyByMerchantId` (`modules/config-merchant/config-merchant.controller.ts:129`) | `MERCHANT_TERMS_ROLES` | ✅ Exists |
 | 27 | POST | `merchant/:id/settlement-policy` | `src/api/merchant-settlement-policy.api.ts:20` | `upsertSettlementPolicy` (`modules/config-merchant/config-merchant.controller.ts:107`) | `MERCHANT_TERMS_ROLES` | ✅ Exists |
-| 28 | GET | `permissions` | `src/api/auth.api.ts:11` | `findAll` (`modules/permission/permission.controller.ts:27`) | `DASHBOARD_ROLES` | ✅ Exists (B17) |
-| 29 | GET | `permissions/:id` | `src/api/permission.api.ts:12` | `findOne` (`modules/permission/permission.controller.ts:35`) | `DASHBOARD_ROLES` | ✅ Exists |
+| 28 | GET | `permissions` | `src/api/auth.api.ts:11` | `findAll` (`modules/permission/permission.controller.ts:31`) | `DASHBOARD_ROLES` | ✅ Exists (B17) |
+| 29 | GET | `permissions/:id` | `src/api/permission.api.ts:12` | `findOne` (`modules/permission/permission.controller.ts:59`) | `DASHBOARD_ROLES` | ✅ Exists |
 | 30 | GET | `reconciliation/calculate` | `src/api/reconciliation.api.ts:42` | — | — | ❌ Missing, out of dashboard scope (B20) |
 | 31 | POST | `reconciliation/file-upload/csv` | `src/api/reconciliation.api.ts:53` | — | — | ❌ Missing, out of dashboard scope (B20) |
 | 32 | GET | `reconciliation/recon` | `src/api/reconciliation.api.ts:14` | — | — | ❌ Missing, out of dashboard scope (B20) |
@@ -928,15 +986,15 @@ Generated from `src/api/*.ts` (frontend) and `apps/dashboard/src/**/*.controller
 | 34 | POST | `settlement/settle` | `src/api/settlement.api.ts:36` | — | — | ❌ Removed (B8, 2026-12-01). The frontend removes its buttons |
 | 35 | GET | `settlement/settled` | `src/api/settlement.api.ts:30` | `findAllSettled` (`modules/settlement/settlement.controller.ts:24`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists |
 | 36 | GET | `settlement/unsettled` | `src/api/settlement.api.ts:13` | `findAllUnsettled` (`modules/settlement/settlement.controller.ts:35`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists |
-| 37 | GET | `super-admin/base-fee` | `src/api/super-admin.api.ts:42` | `findAllBaseFee` (`super-admin/super-admin.controller.ts:59`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
-| 38 | POST | `super-admin/base-fee` | `src/api/super-admin.api.ts:47` | `upsertBaseFee` (`super-admin/super-admin.controller.ts:48`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
-| 39 | GET | `super-admin/provider` | `src/api/super-admin.api.ts:27` | `findAllProvider` (`super-admin/super-admin.controller.ts:110`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
-| 40 | POST | `super-admin/provider` | `src/api/super-admin.api.ts:32` | `upsertProvider` (`super-admin/super-admin.controller.ts:71`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
-| 41 | POST | `super-admin/provider/retire` | `src/api/super-admin.api.ts:37` | `retireProvider` (`super-admin/super-admin.controller.ts:90`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
-| 42 | POST | `super-admin/register-admin` | `src/api/super-admin.api.ts:22` | `registerAdmin` (`super-admin/super-admin.controller.ts:32`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
-| 43 | POST | `super-admin/reset-password` | `src/api/super-admin.api.ts:17` | `resetPassword` (`super-admin/super-admin.controller.ts:40`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
-| 44 | GET | `super-admin/settlement-window` | `src/api/super-admin.api.ts:52` | `findAllSettlementWindow` (`super-admin/super-admin.controller.ts:141`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
-| 45 | POST | `super-admin/settlement-window` | `src/api/super-admin.api.ts:57` | `upsertSettlementWindow` (`super-admin/super-admin.controller.ts:123`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
+| 37 | GET | `super-admin/base-fee` | `src/api/super-admin.api.ts:42` | `findAllBaseFee` (`super-admin/super-admin.controller.ts:60`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
+| 38 | POST | `super-admin/base-fee` | `src/api/super-admin.api.ts:47` | `upsertBaseFee` (`super-admin/super-admin.controller.ts:49`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
+| 39 | GET | `super-admin/provider` | `src/api/super-admin.api.ts:27` | `findAllProvider` (`super-admin/super-admin.controller.ts:113`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
+| 40 | POST | `super-admin/provider` | `src/api/super-admin.api.ts:32` | `upsertProvider` (`super-admin/super-admin.controller.ts:72`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
+| 41 | POST | `super-admin/provider/retire` | `src/api/super-admin.api.ts:37` | `retireProvider` (`super-admin/super-admin.controller.ts:91`) | `ROLE.SUPER_ADMIN` | ✅ Exists; refused while a window is in force or upcoming (B25) |
+| 42 | POST | `super-admin/register-admin` | `src/api/super-admin.api.ts:22` | `registerAdmin` (`super-admin/super-admin.controller.ts:33`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
+| 43 | POST | `super-admin/reset-password` | `src/api/super-admin.api.ts:17` | `resetPassword` (`super-admin/super-admin.controller.ts:41`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
+| 44 | GET | `super-admin/settlement-window` | `src/api/super-admin.api.ts:52` | `findAllSettlementWindow` (`super-admin/super-admin.controller.ts:158`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
+| 45 | POST | `super-admin/settlement-window` | `src/api/super-admin.api.ts:57` | `upsertSettlementWindow` (`super-admin/super-admin.controller.ts:140`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
 | 46 | GET | `transactions/disbursement` | `src/api/transaction-disbursement.api.ts:14` | `findAll` (`modules/disbursement/disbursement.controller.ts:43`) | `DASHBOARD_ROLES` | ✅ Exists |
 | 47 | POST | `transactions/disbursement/notify-merchant` | `src/api/transaction-disbursement.api.ts:32` | `notifyMerchant` (`modules/disbursement/disbursement.controller.ts:87`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists (B9) |
 | 48 | POST | `transactions/disbursement/refresh-status` | `src/api/transaction-disbursement.api.ts:26` | `refreshStatus` (`modules/disbursement/disbursement.controller.ts:69`) | `TRANSACTION_OPERATOR_ROLES` | 🟡 422 `NOT_IMPLEMENTED` until B10 |
@@ -959,6 +1017,6 @@ Generated from `src/api/*.ts` (frontend) and `apps/dashboard/src/**/*.controller
 | 65 | GET | `user/profile` | `src/api/user.api.ts:6` | `profile` (`modules/user/user.controller.ts:36`) | `DASHBOARD_ROLES` | ✅ Exists |
 | 66 | PATCH | `user/profile` | `src/api/user.api.ts:15` | `updateProfile` (`modules/user/user.controller.ts:49`) | `DASHBOARD_ROLES` | ✅ Exists (B11) |
 
-**Backend route nothing calls:** `GET merchant/:merchantId/interval` (`modules/config-merchant/config-merchant.controller.ts:41`), see B30. Since B12, also `POST` and `GET balance/adjustment` (`modules/balance/balance.controller.ts:98`, `:113`), and since B10 `GET transactions/disbursement/stuck` and `POST transactions/disbursement/resolve` (`modules/disbursement/disbursement.controller.ts:110`, `:128`), until the frontend builds their screens. `GET app` and `GET health` are infrastructure.
+**Backend route nothing calls:** `GET merchant/:merchantId/interval` (`modules/config-merchant/config-merchant.controller.ts:41`), see B30. Since B12, also `POST` and `GET balance/adjustment` (`modules/balance/balance.controller.ts:98`, `:113`), and since B10 `GET transactions/disbursement/stuck` and `POST transactions/disbursement/resolve` (`modules/disbursement/disbursement.controller.ts:110`, `:128`), until the frontend builds their screens. Since item 7, also `GET super-admin/provider-names` (`super-admin/super-admin.controller.ts:126`, B24) and `GET permissions/me` (`modules/permission/permission.controller.ts:46`, B17), until the frontend switches to them. `GET app` and `GET health` are infrastructure.
 
 Backend handler paths are relative to `apps/dashboard/src/`.
