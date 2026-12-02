@@ -6,6 +6,73 @@ Source of truth for "what to migrate" is the frontend's own API client layer at 
 
 ---
 
+## Update — 2026-12-03 backend (second change): B30's small fixes with no decision in them
+
+This is item 8 of the Suggested order in [new-task-backend.md](new-task-backend.md): seven items from B30 and two notes from B9, all small, none needing a decision. Two of them reach the frontend, and neither needs a change there.
+
+**What the frontend sees:**
+- **`releases` for an `INSTANT` policy** now reads `within about 10 minutes of capture`, not `immediately on capture` (`GET merchant/:merchantId/settlement-policy`, row 64). It now agrees with the tab's own hint. The frontend shows the string as it comes and matches it nowhere.
+- **`GET merchant/:merchantId/interval` is removed** (row 20). It returned only `{ userId }`, and the frontend stopped calling it on 2026-10-26.
+
+**What changed for the backend:**
+
+| Item | What changed | Where |
+|---|---|---|
+| The fee cache | After a merchant-fee or shareholder save, the cached copy `apps/config` prices from is dropped **after the commit**, for every row in the batch, deletes included | `apps/dashboard`, `config-merchant.service.ts` |
+| Nobu's token | Read under `NOBU`, the same key the 401 refresh already used, not `SBI` | `apps/transaction`, `nobu-qris.auth.service.ts` |
+| The dev seed | The `MOTIONPAY` / `QRIS` / `TOPUP` base fee is gone. QRIS carries `PURCHASE` only, so the dashboard's own POST refused it | `apps/config/prisma/seed/config-dev.seed.ts` |
+| Callback comments | The webhook services, the three MotionPay callback services, the callback controller and a Jatelindo note now say what the code does: since `503a602` the callback's status is written as it is, and the origin allowlist is the only check | `apps/transaction` |
+| `askRetry` | Removed from both webhook services. Nothing has returned `retry: true` since `503a602`; a failure throws, and the controller answers 500 for it all the same | `apps/transaction` |
+| The `INSTANT` wording | Built from the settlement engine's `INSTANT_SLOT_MINUTES`, so it follows the slot if the slot changes | `apps/dashboard`, `settlement-policy.dto.ts` |
+| `ProviderDto`'s comment | No longer says `BaseFeeDto` lacks `isActive` and `deletedAt` | `apps/dashboard` |
+| The interval route | Removed, with its service method and `MerchantIntervalDto` | `apps/dashboard` |
+| `docs/upstream/sbi.md` | §6 lists the `DisbursementService.route()` branch as done. Its two credential callouts are corrected: the tracked `.env.example` carries the `SBI_*` keys empty, and no commit ever carried their values (checked in git history) | docs |
+
+**The fee cache, in more detail.** Before, the dashboard dropped the cached fee inside the transaction, for inserts and updates only:
+- A fee calculation in `apps/config` landing between that drop and the commit read the old row, which was still the committed one, and cached it again for the whole TTL, 6 hours by default. An updated fee could keep pricing at its old rate for hours.
+- The `D` branch skipped the drop, so a delete-only batch left the cached copy in place.
+
+Now each fee in the batch is dropped once, after the commit, and nothing is dropped when the batch is refused or rolls back. A reader that fetched the old row just before the commit and writes it back just after the drop can still win, but that window is one read long, not a transaction long.
+
+**Nobu's token, in more detail.** The read and the 401 refresh used different keys, so the sharing `TokenRedis` exists for was split in two. A token minted after a 401 went where reads never look, and a later read could mint another. If Nobu revokes the previous token when it issues one, that is the refresh storm the class is there to prevent. Nobu carries no traffic yet (B16), so nothing was affected.
+
+**For a dev database seeded before this change:** the seed only adds rows, so the old base fee and its two merchant-fee overrides stay until removed. Either reset and reseed the config database, or run:
+
+```sql
+DELETE FROM config."MerchantFee" WHERE "baseFeeId" IN (
+  SELECT id FROM config."BaseFee"
+  WHERE "providerName" = 'MOTIONPAY' AND "paymentMethodName" = 'QRIS' AND "transactionType" = 'TOPUP'
+);
+DELETE FROM config."BaseFee"
+WHERE "providerName" = 'MOTIONPAY' AND "paymentMethodName" = 'QRIS' AND "transactionType" = 'TOPUP';
+```
+
+**Tests:**
+- `apps/dashboard/src/modules/config-merchant/config-merchant-hygiene.spec.ts`, new, 8 tests: the cache drops for fees and shareholders, the `INSTANT` wording, and the interval route's absence. The service as it was fails all 5 cache tests.
+- `apps/transaction/src/upstream/nobu/qris/nobu-qris.auth.service.spec.ts`, new, 2 tests. Both fail with the old key.
+- All 876 tests in dashboard, libs, transaction, settlement and config pass. The dashboard's and config's `tsc` are clean, and `apps/transaction` and `apps/settlement` have the same errors as before. ESLint is clean on every changed file and no longer flags `askRetry`.
+- **A live run against real Postgres, 9 of 9 checks.** Docker still wasn't running, so the run used PGlite with all 27 migrations. It checked:
+  - **the real auth and config dev seeds:** 8 base fees and no `QRIS` / `TOPUP`. Every seeded fee passes `POST super-admin/base-fee`'s checks, so Base Fees can save the whole table, and the removed row is the one that POST refuses;
+  - **the real `ConfigMerchantService`, on a single database connection,** so a read outside the transaction can only run once it has committed:
+    - an updated fee is dropped when a fresh read already sees the new rate;
+    - a deleted fee is dropped when a fresh read finds no row;
+    - the shareholder list is dropped once, when a fresh read sees the new split;
+    - a refused batch drops nothing.
+
+    The same checks against the service as it was: it dropped the updated fee while still inside the transaction, and never dropped the deleted one;
+  - **the `INSTANT` wording,** through the real policy read;
+  - **the routes over HTTP:** `GET merchant/:id/interval` is a 404, and `GET merchant/:id/config` still answers.
+
+  The cleanup SQL above was run on PGlite too.
+
+**The API picture now:** unchanged for the 66 frontend calls. Backend routes nothing calls: 6, with the interval route gone.
+
+**Also updated with this block:**
+- in this doc: §2 rows 20 and 64, D9's role table, D32 and §7;
+- in `new-task-backend.md`: the header, Progress, Summary, B2's role table, B30, the Suggested order, Open decisions and Appendix A.
+
+---
+
 ## Update — 2026-12-03 backend: small routes and guards (B26, B25, B24, B17)
 
 This is item 7 of the Suggested order in [new-task-backend.md](new-task-backend.md): four small changes, each planned under its own heading there. Two are new routes for the frontend to switch to, one is a new refusal on a route it already calls, and one is in `apps/settlement`, where no screen sees it.
@@ -1448,7 +1515,7 @@ Two more columns since the last pass: **Issue & Responsible** (populated only wh
 | 17 | GET | `agent/:agentId/merchants` | `agent` | `getAgentMerchants` | `SUPER_ADMIN` (agent detail page) | ✅ Matches | — | — |
 | 18 | GET | `common/div?div=` | `common` | `getCommonByDiv` | Any authenticated — dropdown data (bank/provider/payment-method) reused across the create-agent, create-merchant, config-fee, provider and withdrawal pages | ✅ Matches, and **`?div=BANK` fixed 2026-10-21** — see the note below | — | — |
 | 19 | GET | `fee/config` | `fee` | `getBaseFee` | `SUPER_ADMIN`, `MERCHANT` (provider page + config-fee) | ✅ **Updated 2026-11-10** — response gained `isActive` and `deletedAt` (always null here) and still lists deactivated fees (D25). The frontend handles both now (`e765b12`, `5e07d26`) | None. The frontend types `isActive`/`deletedAt`, shows a Status column with an Active/Inactive filter on the provider page, and drops inactive fees from the merchant fee-config fallback list. Money/percentage fields are typed as strings and displayed at 4 decimals (D28) | — |
-| 20 | GET | `merchant/:merchantId/interval` | `merchant` | `getMerchantInterval` | `SUPER_ADMIN`, `AGENT`, `MERCHANT` (merchant detail / create-merchant) | ⚠️ **Deprecated shape cleaned 2026-10-26** — interval fields are no longer returned; frontend no longer calls the legacy interval mock/API | No frontend task for the removed fields. Policy management is tracked separately under D24 and remains mock-backed. | — |
+| 20 | GET | `merchant/:merchantId/interval` | `merchant` | `getMerchantInterval` | `SUPER_ADMIN`, `AGENT`, `MERCHANT` (merchant detail / create-merchant) | ❌ **Removed 2026-12-03 (B30).** Its shape was cleaned 2026-10-26, after which it returned only `{ userId }`; the frontend no longer calls it | No frontend task for the removed fields. Policy management is tracked separately under D24 and remains mock-backed. | — |
 | 21 | GET | `merchant/:merchantId/config` | `merchant` | `getMerchantConfig` | `SUPER_ADMIN`, `AGENT`, `MERCHANT` (merchant detail + config-fee) | ✅ **Updated 2026-11-10** — `settlementInterval`/`lastSettlementAt` removed (2026-10-26); percentages no longer rounded to 2 decimals (`18ee3dc`); `baseFeeConfig` gained `isActive`/`deletedAt` (constant here). The frontend reads all of it correctly since `5e07d26`/`e765b12` | None for this route. Money/percentages are read as strings, converted with `Number()` only for arithmetic, and percentages display at 4 decimals (D28). The real settlement-policy controller is still absent (D24) | — |
 | 22 | POST | `merchant/:merchantId/provider` | `merchant` | `upsertMerchantFee` | `SUPER_ADMIN`, `AGENT`, `MERCHANT` | ✅ **Fixed 2026-11-10** (frontend `5e07d26`; input cap `b77c1af`) — route and payload both match | None. All four fee fields go out as decimal strings (money at 2 decimals, percentages at 4); see D28. Since `b77c1af` the two fee-percentage inputs cap at `max={100}`, matching `@IsPercentage()`'s 0–100 range | Array of `UpsertMerchantFeeDto { action, baseFeeId: number, feeInternalFixed: "1000.00", feeInternalPercentage: "0.7250", feeAgentFixed?: string \| null, feeAgentPercentage?: string \| null }` |
 | 23 | POST | `merchant/:merchantId/agent-shareholder` | `merchant` | `upsertMerchantAgentShareholder` | `SUPER_ADMIN`, `AGENT`, `MERCHANT` | ✅ **Fixed 2026-11-11** — payload type (`5e07d26`, D28), the 100% total rule (`b77c1af`, D30), and the delete/add handlers' `D`-row handling (`bd0c56f`, D31) all match | None blocking. The full set is sent at 4 decimals, the total is checked exactly before submitting, every existing `D` row is carried through untouched on delete, the add handler no longer resurrects a deleted row, and the last live shareholder can't be deleted. See D30/D31. **Open question (backend):** an all-`D` batch is refused, so a merchant can't be cleared back to no shareholders (D31) | Array of `UpsertMerchantAgentShareholderDto { action, agentId: number, percentagePerAgent: "50.0000" }` |
@@ -1576,7 +1643,7 @@ table.
 | # | Method | Path | Legacy module | Frontend caller | Role | Status | Issue & Responsible | Request Body / Requirement |
 |---|---|---|---|---|---|---|---|---|
 | 63 | POST | `merchant/:merchantId/settlement-policy` | *(none — new)* | `upsertSettlementPolicies` — **matches, fixed 2026-11-16 (D33)** | `SUPER_ADMIN`, `ADMIN` (**enforced**) | ✅ Live (2026-11-13) | None blocking. The frontend sends an array upsert on `(paymentMethodName, effectiveFrom)`: a **new `effectiveFrom` supersedes** the terms before it, closing them in the same transaction, and the **same `effectiveFrom` corrects** that row in place, resent exactly as the GET returned it. `businessDaysOnly` is always sent `false`. `effectiveTo` is omitted to leave a stored end date alone. **Frontend, small (2026-11-19, D34) — done in `d35773d`:** a `'*'` row in `INSTANT`/`FIXED_DELAY`/`SCHEDULED` settles every method, so the tab and the modal now warn when such a row coexists with method rows. The dropdown offers only purchase methods, and the `INSTANT` hint is reworded. Checked against `runsFor` on 2026-11-20 | Array of `UpsertMerchantSettlementPolicyDto { paymentMethodName: "*" \| method, mode: INSTANT\|FOLLOW_UPSTREAM\|FIXED_DELAY\|SCHEDULED, delayDays?: 0-31, releaseTimes?: ["HH:MM"], businessDaysOnly: false, effectiveFrom: ISO, effectiveTo?: ISO\|null }`. **No `merchantId` in the body** — it is the path parameter |
-| 64 | GET | `merchant/:merchantId/settlement-policy` | *(none — new)* | `getMerchantSettlementPolicies` — **matches, fixed 2026-11-16 (D33)**: reads `releases`/`deletedAt` and splits Current/Upcoming/History | `SUPER_ADMIN`, `ADMIN` (**enforced**) | ✅ Live (2026-11-13) | None blocking. Carries a derived `releases` string (`"T+2 at 10:00"`, `"daily at 06:00, 12:00"`, `"when the upstream settles"`, `"immediately on capture"`), so a listing row needs no mode-switching logic. 404 on an unknown merchant rather than an empty list | — returns `MerchantSettlementPolicyDto[]`: `id`, `merchantId`, `paymentMethodName`, `mode`, `releases`, `delayDays`, `releaseTimes`, `businessDaysOnly`, `effectiveFrom`/`effectiveTo`/`deletedAt` as `+07:00` ISO. Superseded and retired rows included, newest terms first per method |
+| 64 | GET | `merchant/:merchantId/settlement-policy` | *(none — new)* | `getMerchantSettlementPolicies` — **matches, fixed 2026-11-16 (D33)**: reads `releases`/`deletedAt` and splits Current/Upcoming/History | `SUPER_ADMIN`, `ADMIN` (**enforced**) | ✅ Live (2026-11-13) | None blocking. Carries a derived `releases` string (`"T+2 at 10:00"`, `"daily at 06:00, 12:00"`, `"when the upstream settles"`, and for `INSTANT` `"within about 10 minutes of capture"` since 2026-12-03, `"immediately on capture"` before), so a listing row needs no mode-switching logic. 404 on an unknown merchant rather than an empty list | — returns `MerchantSettlementPolicyDto[]`: `id`, `merchantId`, `paymentMethodName`, `mode`, `releases`, `delayDays`, `releaseTimes`, `businessDaysOnly`, `effectiveFrom`/`effectiveTo`/`deletedAt` as `+07:00` ISO. Superseded and retired rows included, newest terms first per method |
 
 > **These two carry `@Roles(SUPER_ADMIN, ADMIN)` and the rest of the controller
 > does not.** Rows 20, 21, and the fee and shareholder POSTs have
@@ -1917,7 +1984,7 @@ Every list below is a constant in `apps/dashboard/src/auth/auth.constant.ts`, na
 | `GET agent-detail/:userId`, `GET agent/:agentId/merchants`, `GET balance/agent/:agentId` | `AGENT_READ_ROLES` | SUPER_ADMIN, ADMIN, AGENT | AGENT: itself only |
 | `GET merchant-detail`, `GET merchant-detail/dropdown`, `PATCH merchant-detail/update/:userId` | `MERCHANT_ADMIN_ROLES` | SUPER_ADMIN, ADMIN | — |
 | `GET merchant-detail/:userId`, `GET merchant/:merchantId/config`, `GET balance/merchant/:merchantId` | `DASHBOARD_ROLES` | all four | yes |
-| `GET merchant/:merchantId/interval` (leftover) | `MERCHANT_ADMIN_ROLES` | SUPER_ADMIN, ADMIN | — |
+| ~~`GET merchant/:merchantId/interval` (leftover)~~ removed 2026-12-03 (B30) | — | — | — |
 | `POST merchant/:merchantId/provider`, `/agent-shareholder`, `/settlement-policy`; `GET …/settlement-policy` | `MERCHANT_TERMS_ROLES` | SUPER_ADMIN, ADMIN | — |
 | `merchant-signature/*` | `MERCHANT_INTEGRATION_ROLES` (class) | MERCHANT | acts on the caller's own merchant |
 | `GET fee/config` | `BASE_FEE_READ_ROLES` | SUPER_ADMIN, ADMIN, MERCHANT | — (see note) |
@@ -3306,7 +3373,8 @@ merchant/:merchantId/interval` (row 20) still carries the summary "Merchant
 settlement interval", but since the Step 15 cleanup dropped the column its
 service only checks the merchant exists and returns `MerchantIntervalDto`, which
 has exactly one field: `userId`. **Nothing for you to change** — you already
-stopped calling it — but do not read its name as a feature.
+stopped calling it — but do not read its name as a feature. *(Removed
+2026-12-03, B30.)*
 
 #### Where it went, and why not super-admin
 
@@ -3411,7 +3479,7 @@ row needs no mode-switching logic:
 
 | Mode | `releases` |
 |---|---|
-| `INSTANT` | `immediately on capture` |
+| `INSTANT` | `within about 10 minutes of capture` (since 2026-12-03; `immediately on capture` before, which overstated a ten-minute slot) |
 | `FOLLOW_UPSTREAM` | `when the upstream settles` |
 | `FIXED_DELAY` | `T+2 at 10:00` |
 | `SCHEDULED` | `daily at 06:00, 12:00, 23:00` |
@@ -3795,7 +3863,7 @@ The output carries a `DO NOT EDIT` banner. Edit the source schemas, then re-run.
 - [x] **`config-common`** — `GET common/div` (endpoint 18)
 - [x] **`config-agent`** — `GET agent/:agentId/merchants` (endpoint 17)
 - [x] **`config-fee`** — `GET fee/config` (endpoint 19)
-- [x] **`config-merchant`** — interval, config, fee upsert, shareholder upsert (endpoints 20-23)
+- [x] **`config-merchant`** — config, fee upsert, shareholder upsert (endpoints 21-23); the leftover interval route (endpoint 20) was removed on 2026-12-03 (B30)
 - [x] **`balance`** — 3 aggregates + 2 per-holder (endpoints 24-28); since 2026-12-02 also `POST` and `GET balance/adjustment` (B12), which the frontend has no screen for yet
 - [x] **`purchase` / `topup` / `withdraw` / `disbursement`** — listings (endpoints 29, 30, 34, 36); since 2026-12-02 also `POST transactions/disbursement/resolve` and `GET transactions/disbursement/stuck` (B10), which the frontend has no screen for yet
 - [x] **`settlement`** — settled / unsettled (endpoints 37-38)

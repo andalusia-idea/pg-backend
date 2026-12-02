@@ -1,6 +1,6 @@
 # Backend Tasks for a Complete Dashboard Integration
 
-**As of:** 2026-12-03 · **Backend:** `pg-backend` `0c21bc4`, plus item 7 of the Suggested order (B26, B25, B24, B17) · **Frontend:** `PG-Dashboard` `9d15eaf` (B11, B8 and B9 checked against `c570928`)
+**As of:** 2026-12-03 · **Backend:** `pg-backend` `8499c22`, plus item 8 of the Suggested order (B30's items with no decision in them) · **Frontend:** `PG-Dashboard` `9d15eaf` (B11, B8 and B9 checked against `c570928`)
 
 **Progress:**
 - **Done 2026-11-30:** B1–B7, checked against frontend `9d15eaf`. B7 is done for `MANUAL` approval; `API` approval became a task of its own, B31.
@@ -20,7 +20,16 @@
   - **B24:** `GET super-admin/provider-names`;
   - **B17:** `GET permissions/me`.
 
-  Run against a real Postgres (PGlite, every migration), 20 of 20 checks. Not yet committed when this was written.
+  Run against a real Postgres (PGlite, every migration), 20 of 20 checks. Committed in `4606770`, with its docs in `8499c22`.
+- **Done 2026-12-03:** item 8 of the Suggested order, B30's items with no decision in them, and two notes from B9:
+  - the fee cache dropped after the commit, deletes included;
+  - Nobu's token read under `NOBU`;
+  - the dev seed's `QRIS` / `TOPUP` base fee removed;
+  - the `INSTANT` wording, `ProviderDto`'s comment and `docs/upstream/sbi.md` corrected;
+  - `GET merchant/:merchantId/interval` removed;
+  - the callback comments brought up to date, and `askRetry` removed.
+
+  Run against a real Postgres (PGlite, every migration), 9 of 9 checks. B30 stays open for its items that need a decision. Not yet committed when this was written.
 - **Committed and pushed:** B1–B3 in `9201475`, B4–B7 in `ca09b82`.
 - **Re-checked after the push (2026-11-30), backend `19af703` against frontend `9d15eaf`:**
   - every frontend call was matched again, with the same result as the Summary below;
@@ -57,7 +66,7 @@ The full call-by-call matrix is in [Appendix A](#appendix-a--every-frontend-call
 | ✅ Route exists and works | 57 | Shape checked in earlier passes (`dashboard-migration.md` §2); 6 of them since 2026-11-30 (B4–B7), and 4 since 2026-12-01 (B11, and B9's two notify-merchants) |
 | 🟡 Route exists but is not built | 2 | `refresh-status` on purchases and disbursements: 422 `NOT_IMPLEMENTED` until B10 |
 | ❌ No route at all | 7 | 404 today. Four are reconciliation, out of dashboard scope per D5. Three were removed on 2026-12-01: B8's settle and B9's two resend-callbacks, whose buttons the frontend removes |
-| Backend route nothing calls | 7 | `GET merchant/:merchantId/interval` (leftover); B12's and B10's two routes each, until the frontend builds their screens; and B24's `GET super-admin/provider-names` and B17's `GET permissions/me`, until the frontend switches to them |
+| Backend route nothing calls | 6 | B12's and B10's two routes each, until the frontend builds their screens; and B24's `GET super-admin/provider-names` and B17's `GET permissions/me`, until the frontend switches to them. The leftover `GET merchant/:merchantId/interval` was removed in B30 |
 
 **Done 2026-11-30, the three P0s:**
 - **B1:** every read is limited to the caller. A MERCHANT sees itself, an AGENT itself and its merchants; anyone else's id is a 403.
@@ -86,6 +95,8 @@ The full call-by-call matrix is in [Appendix A](#appendix-a--every-frontend-call
 - Retiring a provider is refused while it has a settlement window in force or upcoming.
 - `GET super-admin/provider-names` serves the provider enum, so the frontend needs no copy of it.
 - `GET permissions/me` serves the caller's own permissions, for the menu.
+
+**Done 2026-12-03, B30's small fixes (item 8):** a merchant fee or shareholder change now reaches `apps/config`'s fee calculation at once instead of up to 6 hours later, Nobu's token is shared under one key, and the dev seed, comments and docs say what the code does.
 
 The biggest gaps left, in order:
 
@@ -127,7 +138,7 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 | B27 | Should the policy POST refuse non-purchase methods? | P2 | Decision | Open |
 | B28 | Notifications: build an endpoint, or agree the bell goes | P2 | Decision | Open |
 | B29 | Business-day calendar (`businessDaysOnly`) | P2 | Missing feature | Open |
-| B30 | Small fixes and doc hygiene | P2 | Hygiene | Open |
+| B30 | Small fixes and doc hygiene | P2 | Hygiene | Partly done 2026-12-03: the items with no decision in them; the rest wait on Open decisions |
 | B31 | Withdrawal approval by `API`: a provider payout and its callback | P2 | Missing feature | Open |
 
 ---
@@ -204,7 +215,7 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 | `agent-detail/:userId`, `agent/:agentId/merchants`, `balance/agent/:agentId` | SUPER_ADMIN, ADMIN, AGENT, scoped (`AGENT_READ_ROLES`) |
 | `merchant-detail`, `merchant-detail/dropdown` | SUPER_ADMIN, ADMIN (`MERCHANT_ADMIN_ROLES`) **(changed:** the frontend only calls them for admins) |
 | `merchant-detail/:userId`, `balance/merchant/:merchantId` | all four, scoped (`DASHBOARD_ROLES`) |
-| `merchant-detail/update/:userId`, `merchant/:merchantId/interval` | SUPER_ADMIN, ADMIN (`MERCHANT_ADMIN_ROLES`) |
+| `merchant-detail/update/:userId` (`merchant/:merchantId/interval` removed in B30) | SUPER_ADMIN, ADMIN (`MERCHANT_ADMIN_ROLES`) |
 | `merchant-signature/*` | MERCHANT (`MERCHANT_INTEGRATION_ROLES`) |
 | `merchant/:merchantId/config` | all four, scoped, read (`DASHBOARD_ROLES`) **(changed:** an AGENT's merchant detail page loads it too) |
 | `merchant/:merchantId/provider`, `/agent-shareholder`, `/settlement-policy` | SUPER_ADMIN, ADMIN (`MERCHANT_TERMS_ROLES`) |
@@ -817,21 +828,44 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 
 ### B30. Small fixes and doc hygiene
 
+> **✅ The items with no decision in them, done 2026-12-03** (item 8 of the Suggested order). The rest of B30 waits on Open decisions questions 9, 10, 15–19 and 26.
+>
+> - **The fee cache** (`apps/dashboard`, `config-merchant.service.ts`): `upsertProvider` and `upsertAgentShareholder` drop the cached copy `apps/config` prices from after the commit, once per fee in the batch, deletes included, and not at all if the batch fails.
+>   - Before, the drop ran inside the transaction, so a fee calculation in between could cache the old row again for the 6-hour TTL.
+>   - The `D` branch skipped the drop entirely.
+> - **Nobu's token:** `resolveToken()` reads under `NOBU`, the key the 401 refresh already used. With two keys, a token refreshed after a 401 went where no read looked.
+> - **The dev seed:** the `MOTIONPAY` / `QRIS` / `TOPUP` row is gone. A dev database seeded earlier keeps it until reset; `dashboard-migration.md`'s 2026-12-03 (second change) block has the two `DELETE`s.
+> - **The `INSTANT` wording:** `within about 10 minutes of capture`, built from `INSTANT_SLOT_MINUTES`.
+> - **`ProviderDto`'s comment** is corrected.
+> - **`docs/upstream/sbi.md`:** the route branch moved to §6's done list, and the two credential callouts corrected. The tracked `.env.example` carries the `SBI_*` keys empty, and git history shows no commit ever carried their values.
+> - **The interval route** is removed, with its service method and `MerchantIntervalDto`.
+> - **From B9's notes:**
+>   - the comments on both webhook services, the three MotionPay callback services, the callback controller and a Jatelindo note say what the code does: since `503a602` the callback's status is written as it is, with the origin allowlist the only check;
+>   - `askRetry` is removed. Nothing returns `retry: true` since `503a602`; a failure throws, and the controller answers 500 all the same.
+> - **Tests:**
+>   - `config-merchant-hygiene.spec.ts`, 8 tests; the service as it was fails all 5 cache tests;
+>   - `nobu-qris.auth.service.spec.ts`, 2 tests; both fail with the old key.
+>
+>   Live against PGlite, 9 of 9:
+>   - the real dev seeds produce no fee the dashboard's POST refuses;
+>   - on a single connection, each cache drop only happens once a fresh read sees the committed change. The service as it was dropped while still inside the transaction;
+>   - the interval route is a 404 over HTTP.
+
 - **Dev seed:**
-  - **`MOTIONPAY` / `QRIS` / `TOPUP` in `DEV_BASE_FEES`** (`apps/config/prisma/seed/config-dev.seed.ts`). QRIS supports `PURCHASE` only, so the backend's own POST would refuse it. On a dev database, any edit to it from Base Fees fails.
+  - ~~**`MOTIONPAY` / `QRIS` / `TOPUP` in `DEV_BASE_FEES`** (`apps/config/prisma/seed/config-dev.seed.ts`). QRIS supports `PURCHASE` only, so the backend's own POST would refuse it. On a dev database, any edit to it from Base Fees fails.~~ ✅ Done 2026-12-03.
   - **`DEV_PROVIDERS` now activates SBI and NOBU on every dev reseed**, because it is derived from the enum. Fine, if intended.
-- **Settlement-policy DTO:** `settlement-policy.dto.ts:248` still derives `releases` as `"immediately on capture"` for `INSTANT`, which is a ten-minute slot.
-- **`ProviderDto`'s comment** (`super-admin/dto/provider.dto.ts`) says `BaseFeeDto` omits `isActive` / `deletedAt`; it has carried both since `1f8fda1`.
+- ~~**Settlement-policy DTO:** `settlement-policy.dto.ts:248` still derives `releases` as `"immediately on capture"` for `INSTANT`, which is a ten-minute slot.~~ ✅ Done 2026-12-03.
+- ~~**`ProviderDto`'s comment** (`super-admin/dto/provider.dto.ts`) says `BaseFeeDto` omits `isActive` / `deletedAt`; it has carried both since `1f8fda1`.~~ ✅ Done 2026-12-03.
 - **Callback principals:** `PROVIDER_CALLBACK_USER_ID` maps both SBI and NOBU to `SYSTEM_05`. Give NOBU its own (e.g. `RESERVED_01`, id 6), so audit columns tell them apart.
-- **Nobu token cache:** `NobuQrisAuthService.resolveToken()` caches Nobu's token under `providerName: ProviderNameEnum.SBI`.
-- **`docs/upstream/sbi.md` §6** still lists "No SBI branch in `DisbursementService.route()`"; it exists since `7bd58d8`.
-- **Leftover route:** remove `GET merchant/:merchantId/interval`. It returns only `{ userId }`, and nothing calls it.
+- ~~**Nobu token cache:** `NobuQrisAuthService.resolveToken()` caches Nobu's token under `providerName: ProviderNameEnum.SBI`.~~ ✅ Done 2026-12-03.
+- ~~**`docs/upstream/sbi.md` §6** still lists "No SBI branch in `DisbursementService.route()`"; it exists since `7bd58d8`.~~ ✅ Done 2026-12-03.
+- ~~**Leftover route:** remove `GET merchant/:merchantId/interval`. It returns only `{ userId }`, and nothing calls it.~~ ✅ Done 2026-12-03.
 - ~~**`dashboard-migration.md` D3:** its write-up still says `RolesGuard` is "deliberately not registered".~~ ✅ Done 2026-11-30, with B1–B3.
 - **Drop MERCHANT from `BASE_FEE_READ_ROLES`** (`auth/auth.constant.ts`) once the frontend's merchant config page loads `fee/config` for admins only (`useProviders()` in `config-merchant-provider/index.tsx`). Until then a merchant can read every provider's base rates. It is kept only so that page doesn't 403.
 - **D10:** decide how to baseline migrations. The dev DB has tables from `db push`, but no migration history.
 - **`MotionPay` / `Jatelindo` credentials removed from `apps/transaction/.env.test`** in `7bd58d8` remain in git history. The commit says to treat them as exposed: rotate them.
 - **`totalFeeCut` is too large on every listing.** Raised 2026-11-30, not changed, per the dashboard's ground rule (§1). `mapFeeDetails` (`modules/transaction-shared/transaction.helper.ts`) sums every fee row, including the MERCHANT row, which holds the holder's own net rather than a fee. The frontend's tooltip defines it as "nominal minus net nominal". It affects purchases, disbursements and settlement, and now top-ups and withdrawals. The fix is to skip the MERCHANT row; it needs a go-ahead.
-- **Deleting a merchant fee or shareholder leaves `apps/config`'s fee cache stale.** In `config-merchant.service.ts`, the `D` branch of `upsertProvider` and of `upsertAgentShareholder` `continue`s past the Redis delete. A delete-only batch therefore leaves the deleted fee or shareholder in use for purchases and disbursements until the cache expires. The delete also runs inside the transaction, before the commit. Found 2026-11-30. The dashboard's own fee reads (B4, B6) go to the database and are unaffected.
+- ~~**Deleting a merchant fee or shareholder leaves `apps/config`'s fee cache stale.** In `config-merchant.service.ts`, the `D` branch of `upsertProvider` and of `upsertAgentShareholder` `continue`s past the Redis delete. A delete-only batch therefore leaves the deleted fee or shareholder in use for purchases and disbursements until the cache expires. The delete also runs inside the transaction, before the commit. Found 2026-11-30. The dashboard's own fee reads (B4, B6) go to the database and are unaffected.~~ ✅ Done 2026-12-03.
 - **Decide: should agent and USDT withdrawals pay a fee?** Since B6 both pay none, because the schema has nowhere to configure one.
   - For agents, that would need a per-agent fee config, or a rule such as "the provider's base fee only".
   - For USDT, it would need a `USDT` `PaymentMethod` row with `WITHDRAW` in its types, and a base fee on it.
@@ -868,18 +902,7 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 5. ✅ **B12 — done 2026-12-02.** Admin-only `POST` and `GET balance/adjustment`. Beyond the plan, it refuses to release a reservation a PENDING payout or withdrawal still holds, and a second identical submit within a minute. A stuck payout therefore still needs item 6.
 6. ✅ **B10, the manual half — done 2026-12-02.** `POST transactions/disbursement/resolve` and `GET transactions/disbursement/stuck`. The payout movement builders are shared through `libs/balance`, and the payout callback's write is conditional on PENDING. Item 1 and refresh-status still wait for Open decisions question 1.
 7. ✅ **Small routes and guards — done 2026-12-03.** B26's fan-out covers purchase methods only, B25 refuses retiring a provider with windows in force or upcoming, and B24's `GET super-admin/provider-names` and B17's `GET permissions/me` exist. `GET permissions` turns admin-only once the frontend has switched to `/me`.
-8. **B30, the items with no decision in them:**
-   - the dev seed's `MOTIONPAY` / `QRIS` / `TOPUP` base fee;
-   - the `INSTANT` `releases` wording in `settlement-policy.dto.ts`;
-   - `ProviderDto`'s comment;
-   - Nobu's token cached under `ProviderNameEnum.SBI`;
-   - `docs/upstream/sbi.md` §6;
-   - removing `GET merchant/:merchantId/interval`;
-   - the stale fee cache after a delete in `apps/config`.
-
-   Add two notes from B9 (`dashboard-migration.md`, 2026-12-01 block):
-   - the webhook services' comments that still describe the removed status re-read;
-   - the unused `askRetry`.
+8. ✅ **B30's items with no decision in them — done 2026-12-03,** with B9's two notes. The fee cache is dropped after the commit, Nobu's token is read under one key, the interval route is gone, and the seed, comments and docs say what the code does. The rest of B30 waits on Open decisions.
 9. **B18, settlement run and batch history reads.** Read-only, with the shapes suggested under its heading. Agree them with the frontend, which has no screen yet.
 10. **B14, built for review.** Latent today. Of its two options, build the smaller one: a `'*'` run skips methods that have their own in-force policy. It changes what the settlement engine claims, so hold it for the backend dev's review before it reaches `main`.
 
@@ -893,7 +916,7 @@ Each time a task lands, record it in `dashboard-migration.md` (§2 row status, a
 
 ## Open decisions
 
-**As of 2026-12-03.** Every open task appears either in the Suggested order (items 8–10) or here. B30 is split item by item.
+**As of 2026-12-03.** Every open task appears either in the Suggested order (items 9 and 10) or here. B30 is split item by item.
 
 Part 1 is the questions to answer; part 2 is what is being built without an answer, in case anything there should change first.
 
@@ -904,7 +927,7 @@ Part 1 is the questions to answer; part 2 is what is being built without an answ
 | 1 | B10 item 1 and refresh-status, B31 | Backend dev | How does the dashboard reach the provider calls in `apps/transaction`? §1 rules out inter-service calls. The ways named so far: an internal endpoint or queue in `apps/transaction`; the provider clients moved into a library; or a request row that `apps/transaction` picks up itself. One answer unblocks all three |
 | 2 | B31 | Backend dev | Which provider pays a withdrawal approved by `API`? The fee was charged at create from the merchant's routed provider, so paying through another changes the real cost |
 | 3 | B14 | Backend dev | Confirm the fix: a `'*'` run skips methods with their own in-force policy (being built as item 10, held for review). Or fan every mode out per method, as `FOLLOW_UPSTREAM` does? |
-| 4 | Provider callbacks (B9 note) | Backend dev | Since `503a602`, the webhook services trust the callback body, and the IP allowlists are the only gate. Is that the intended design, or should the status re-read come back? Their comments still describe the re-read; item 8 fixes them either way |
+| 4 | Provider callbacks (B9 note) | Backend dev | Since `503a602`, the webhook services trust the callback body, and the IP allowlists are the only gate. Is that the intended design, or should the status re-read come back? Since item 8 (2026-12-03) their comments say what the code does now |
 | 5 | B16 | Backend dev | Until SBI and NOBU are finished, should `POST super-admin/provider` refuse to activate them? Today only the frontend's "not integrated yet" caution stops an admin routing merchants to a provider that can't carry the money. Since B24 the backend reports both as `integrated: false`, so a refusal would be one check against `PROVIDERS_NOT_YET_INTEGRATED` |
 | 6 | B16 | The providers, through the backend dev | SBI: base URL, a live capture to check the signature, callback IPs, the `RC:31` reversal path. NOBU: its payin API |
 | 7 | Merchant webhook URLs (B9 note) | Backend dev | Refuse private and link-local addresses at registration, `169.254.169.254` included? Both apps POST to whatever a merchant registers. A UAT setup that registers one would need an exception |
@@ -939,14 +962,14 @@ Part 1 is the questions to answer; part 2 is what is being built without an answ
 | B25 (built 2026-12-03) | Retiring a provider is refused while it has in-force or upcoming windows, in the same 422 as the base-fee refusal. An already-retired provider with a live window is told to re-activate, close and retire again | `apps/dashboard` |
 | B24 (built 2026-12-03) | A route, `GET super-admin/provider-names`, rather than a `common/div` value. `INTERNAL` left out; `configured`, `active` and `integrated` per name; the not-integrated list next to the enum in `@app/microservice` | `apps/dashboard`, `libs/microservice` |
 | B17 (built 2026-12-03) | `GET permissions/me` first, leaving out rows with no role. `GET permissions` becomes admin-only only after the frontend switches | `apps/dashboard` |
-| B30: fee cache | Deleting a merchant fee or shareholder clears its Redis entry too, after the commit | `apps/config` |
-| B30: Nobu token | Nobu's token is cached under `NOBU`, not `SBI` | `apps/transaction` |
+| B30: fee cache (built 2026-12-03) | Every row of a fee or shareholder batch, deletes included, drops its Redis entry after the commit, and none if the batch fails | `apps/dashboard`, read by `apps/config` |
+| B30: Nobu token (built 2026-12-03) | Nobu's token is cached under `NOBU`, not `SBI` | `apps/transaction` |
 
 ---
 
 ## Appendix A — every frontend call against the backend
 
-Generated from `src/api/*.ts` (frontend) and `apps/dashboard/src/**/*.controller.ts` (backend) at the commits above. The `@Roles` column was regenerated from the code on 2026-11-30, after B1–B3. The handler locations, roles and statuses were regenerated again after B4–B7, the same day, and the five `user/*` rows after B11, on 2026-12-01. The settlement and purchase/disbursement rows were regenerated after B8–B9, the same day, and the `permissions` and `super-admin/*` handler lines after item 7, on 2026-12-03. It names the role list the handler or its controller declares (a handler's own list wins); the lists' members are in B2's table and `auth/auth.constant.ts`. Before B1–B3, every route below except `super-admin/*`, the two registrations and settlement-policy was open to any logged-in user. Excluded: the frontend's own mock (`home/line`, `home/pie`, `notifications`, see B28) and the external region API (`emsifa.com/api-wilayah-indonesia`, called from the browser).
+Generated from `src/api/*.ts` (frontend) and `apps/dashboard/src/**/*.controller.ts` (backend) at the commits above. The `@Roles` column was regenerated from the code on 2026-11-30, after B1–B3. The handler locations, roles and statuses were regenerated again after B4–B7, the same day, and the five `user/*` rows after B11, on 2026-12-01. The settlement and purchase/disbursement rows were regenerated after B8–B9, the same day, and the `permissions` and `super-admin/*` handler lines after item 7, on 2026-12-03, and the `merchant/*` config lines after item 8, the same day. It names the role list the handler or its controller declares (a handler's own list wins); the lists' members are in B2's table and `auth/auth.constant.ts`. Before B1–B3, every route below except `super-admin/*`, the two registrations and settlement-policy was open to any logged-in user. Excluded: the frontend's own mock (`home/line`, `home/pie`, `notifications`, see B28) and the external region API (`emsifa.com/api-wilayah-indonesia`, called from the browser).
 
 | # | Method | Path | Frontend caller | Backend handler | `@Roles` (2026-11-30) | Status |
 |---|---|---|---|---|---|---|
@@ -972,11 +995,11 @@ Generated from `src/api/*.ts` (frontend) and `apps/dashboard/src/**/*.controller
 | 20 | GET | `merchant-signature/generate-secret-key` | `src/api/merchant-signature.api.ts:7` | `generateSharedSecretKey` (`modules/merchant-signature/merchant-signature.controller.ts:32`) | `MERCHANT_INTEGRATION_ROLES` | ✅ Exists |
 | 21 | POST | `merchant-signature/register-webhook-url` | `src/api/merchant-signature.api.ts:13` | `registerWebhookUrl` (`modules/merchant-signature/merchant-signature.controller.ts:44`) | `MERCHANT_INTEGRATION_ROLES` | ✅ Exists |
 | 22 | GET | `merchant-signature/status` | `src/api/merchant-signature.api.ts:21` | `status` (`modules/merchant-signature/merchant-signature.controller.ts:90`) | `MERCHANT_INTEGRATION_ROLES` | ✅ Exists |
-| 23 | POST | `merchant/:id/agent-shareholder` | `src/api/config-merchant.api.ts:27` | `upsertAgentShareholder` (`modules/config-merchant/config-merchant.controller.ts:93`) | `MERCHANT_TERMS_ROLES` | ✅ Exists |
-| 24 | GET | `merchant/:id/config` | `src/api/config-merchant.api.ts:6` | `findAllConfigByMerchantId` (`modules/config-merchant/config-merchant.controller.ts:66`) | `DASHBOARD_ROLES` | ✅ Exists |
-| 25 | POST | `merchant/:id/provider` | `src/api/config-merchant.api.ts:17` | `upsertProvider` (`modules/config-merchant/config-merchant.controller.ts:79`) | `MERCHANT_TERMS_ROLES` | ✅ Exists |
-| 26 | GET | `merchant/:id/settlement-policy` | `src/api/merchant-settlement-policy.api.ts:7` | `findAllSettlementPolicyByMerchantId` (`modules/config-merchant/config-merchant.controller.ts:129`) | `MERCHANT_TERMS_ROLES` | ✅ Exists |
-| 27 | POST | `merchant/:id/settlement-policy` | `src/api/merchant-settlement-policy.api.ts:20` | `upsertSettlementPolicy` (`modules/config-merchant/config-merchant.controller.ts:107`) | `MERCHANT_TERMS_ROLES` | ✅ Exists |
+| 23 | POST | `merchant/:id/agent-shareholder` | `src/api/config-merchant.api.ts:27` | `upsertAgentShareholder` (`modules/config-merchant/config-merchant.controller.ts:77`) | `MERCHANT_TERMS_ROLES` | ✅ Exists |
+| 24 | GET | `merchant/:id/config` | `src/api/config-merchant.api.ts:6` | `findAllConfigByMerchantId` (`modules/config-merchant/config-merchant.controller.ts:50`) | `DASHBOARD_ROLES` | ✅ Exists |
+| 25 | POST | `merchant/:id/provider` | `src/api/config-merchant.api.ts:17` | `upsertProvider` (`modules/config-merchant/config-merchant.controller.ts:63`) | `MERCHANT_TERMS_ROLES` | ✅ Exists |
+| 26 | GET | `merchant/:id/settlement-policy` | `src/api/merchant-settlement-policy.api.ts:7` | `findAllSettlementPolicyByMerchantId` (`modules/config-merchant/config-merchant.controller.ts:113`) | `MERCHANT_TERMS_ROLES` | ✅ Exists |
+| 27 | POST | `merchant/:id/settlement-policy` | `src/api/merchant-settlement-policy.api.ts:20` | `upsertSettlementPolicy` (`modules/config-merchant/config-merchant.controller.ts:91`) | `MERCHANT_TERMS_ROLES` | ✅ Exists |
 | 28 | GET | `permissions` | `src/api/auth.api.ts:11` | `findAll` (`modules/permission/permission.controller.ts:31`) | `DASHBOARD_ROLES` | ✅ Exists (B17) |
 | 29 | GET | `permissions/:id` | `src/api/permission.api.ts:12` | `findOne` (`modules/permission/permission.controller.ts:59`) | `DASHBOARD_ROLES` | ✅ Exists |
 | 30 | GET | `reconciliation/calculate` | `src/api/reconciliation.api.ts:42` | — | — | ❌ Missing, out of dashboard scope (B20) |
@@ -1017,6 +1040,6 @@ Generated from `src/api/*.ts` (frontend) and `apps/dashboard/src/**/*.controller
 | 65 | GET | `user/profile` | `src/api/user.api.ts:6` | `profile` (`modules/user/user.controller.ts:36`) | `DASHBOARD_ROLES` | ✅ Exists |
 | 66 | PATCH | `user/profile` | `src/api/user.api.ts:15` | `updateProfile` (`modules/user/user.controller.ts:49`) | `DASHBOARD_ROLES` | ✅ Exists (B11) |
 
-**Backend route nothing calls:** `GET merchant/:merchantId/interval` (`modules/config-merchant/config-merchant.controller.ts:41`), see B30. Since B12, also `POST` and `GET balance/adjustment` (`modules/balance/balance.controller.ts:98`, `:113`), and since B10 `GET transactions/disbursement/stuck` and `POST transactions/disbursement/resolve` (`modules/disbursement/disbursement.controller.ts:110`, `:128`), until the frontend builds their screens. Since item 7, also `GET super-admin/provider-names` (`super-admin/super-admin.controller.ts:126`, B24) and `GET permissions/me` (`modules/permission/permission.controller.ts:46`, B17), until the frontend switches to them. `GET app` and `GET health` are infrastructure.
+**Backend route nothing calls:** since B12, `POST` and `GET balance/adjustment` (`modules/balance/balance.controller.ts:98`, `:113`), and since B10 `GET transactions/disbursement/stuck` and `POST transactions/disbursement/resolve` (`modules/disbursement/disbursement.controller.ts:110`, `:128`), until the frontend builds their screens. Since item 7, also `GET super-admin/provider-names` (`super-admin/super-admin.controller.ts:126`, B24) and `GET permissions/me` (`modules/permission/permission.controller.ts:46`, B17), until the frontend switches to them. `GET merchant/:merchantId/interval`, the leftover, was removed in B30 (2026-12-03). `GET app` and `GET health` are infrastructure.
 
 Backend handler paths are relative to `apps/dashboard/src/`.
