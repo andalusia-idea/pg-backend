@@ -26,8 +26,9 @@ export type MotionPayBillerTranslation =
  * shape is what keeps that a routing detail instead of a fork in the settlement
  * logic.
  *
- * Like the other two, this callback is unauthenticated, so nothing in it is
- * acted on until an authenticated status read confirms it.
+ * Like the other two, this callback is unauthenticated, and since `503a602`
+ * its status is written without an authenticated status read. The origin
+ * check is the only one it gets (`docs/batch/settlement-explained.md`, §10).
  */
 @Injectable()
 export class MotionPayBillerCallbackService {

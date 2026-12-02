@@ -118,11 +118,10 @@ export class ProviderDto {
   /**
    * Null while the provider is active.
    *
-   * Carried deliberately, unlike `BaseFeeDto`, which omits both `isActive` and
-   * `deletedAt` and so cannot distinguish a live row from a retired one even
-   * though `GET /super-admin/base-fee` returns both. A configuration screen
-   * that cannot see a tombstone cannot explain why an upsert reported success
-   * on a row no other endpoint returns.
+   * Carried deliberately, as `BaseFeeDto` carries its own `deletedAt` (with
+   * `isActive`) since `1f8fda1`. A configuration screen that cannot see a
+   * tombstone cannot explain why an upsert reported success on a row no other
+   * endpoint returns.
    */
   @ApiDateProperty({ nullable: true })
   @ToJakartaISONullable()

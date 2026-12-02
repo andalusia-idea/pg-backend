@@ -15,7 +15,6 @@ import {
 } from '@nestjs/swagger';
 import {
   DASHBOARD_ROLES,
-  MERCHANT_ADMIN_ROLES,
   MERCHANT_TERMS_ROLES,
 } from '../../auth/auth.constant';
 import { CheckPolicies, CurrentAuthInfo } from '../../auth/decorator';
@@ -25,10 +24,7 @@ import { CallerScopeService } from '../../auth/scope';
 import { ParseDtoArrayPipe } from '../../shared/pipe';
 import { ResponseDto, ResponseStatus } from '../../shared/response.dto';
 import { ConfigMerchantService } from './config-merchant.service';
-import {
-  MerchantConfigDto,
-  MerchantIntervalDto,
-} from './dto/merchant-config.dto';
+import { MerchantConfigDto } from './dto/merchant-config.dto';
 import {
   MerchantSettlementPolicyDto,
   UpsertMerchantSettlementPolicyDto,
@@ -46,18 +42,6 @@ export class ConfigMerchantController {
     private readonly configMerchantService: ConfigMerchantService,
     private readonly callerScope: CallerScopeService,
   ) {}
-
-  /** Leftover route nothing calls (it returns only `{ userId }`); admins only until it is removed. */
-  @Get(':merchantId/interval')
-  @Roles(...MERCHANT_ADMIN_ROLES)
-  @CheckPolicies()
-  @ApiOperation({ summary: 'Merchant settlement interval' })
-  @ApiOkResponse({ type: MerchantIntervalDto })
-  findMerchantIntervalById(
-    @Param('merchantId', ParseIntPipe) merchantId: number,
-  ): Promise<MerchantIntervalDto> {
-    return this.configMerchantService.findMerchantIntervalById(merchantId);
-  }
 
   /**
    * Read-only for a MERCHANT (its own) and an AGENT (its merchants): the

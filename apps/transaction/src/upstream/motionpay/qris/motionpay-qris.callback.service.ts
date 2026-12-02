@@ -26,10 +26,11 @@ export type MotionPayQrisTranslation =
  * `upstream/` stay a leaf: the business layer depends on the adapters, never
  * the other way round.
  *
- * Everything the notification claims is treated as a *trigger*, not as fact.
- * MotionPay publishes no callback signature, so the amount and status here are
- * carried forward only as corroboration - the settlement path re-reads the
- * authoritative state over an authenticated call before it moves any money.
+ * **The origin allowlist below is the only check this notification gets.**
+ * MotionPay publishes no callback signature, and since `503a602` the
+ * settlement path writes the status and `paidAt` carried here without
+ * re-reading them from the provider (`docs/batch/settlement-explained.md`,
+ * §10). So an empty allowlist means anyone can settle a purchase.
  */
 @Injectable()
 export class MotionPayQrisCallbackService {

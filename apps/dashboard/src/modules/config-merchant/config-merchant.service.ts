@@ -16,7 +16,6 @@ import {
   MerchantBaseFeeConfigDto,
   MerchantConfigDto,
   MerchantFeeDto,
-  MerchantIntervalDto,
 } from './dto/merchant-config.dto';
 import {
   DEFAULT_PAYMENT_METHOD,
@@ -57,23 +56,9 @@ export class ConfigMerchantService {
     private readonly feeRedis: FeeRedis,
   ) {}
 
-  async findMerchantIntervalById(
-    merchantId: number,
-  ): Promise<MerchantIntervalDto> {
-    const merchant = await this.prismaSlave.merchant.findFirst({
-      where: { id: merchantId, deletedAt: null },
-      select: { id: true },
-    });
-    if (!merchant) throw ApiError.notFound('Merchant config');
-
-    return new MerchantIntervalDto({
-      userId: merchant.id,
-    });
-  }
-
   /**
    * Every active base fee, each paired with this merchant's override if one
-   * exists, plus the merchant's agent shareholders and settlement interval.
+   * exists, plus the merchant's agent shareholders.
    */
   async findAllConfigByMerchantId(
     merchantId: number,
@@ -135,7 +120,16 @@ export class ConfigMerchantService {
     });
   }
 
-  /** Applies a batch of fee inserts/updates/deletes atomically. */
+  /**
+   * Applies a batch of fee inserts/updates/deletes atomically, then drops the
+   * cached copy `apps/config` prices from, for every row in the batch.
+   *
+   * **After the commit, deletes included.** The cache used to be cleared inside
+   * the transaction, for inserts and updates only. A fee calculation landing in
+   * between read the old row, which was still the committed one, and put it back
+   * in the cache for the whole TTL (6 hours by default). A deleted row kept its
+   * cached copy for the same reason.
+   */
   async upsertProvider(
     merchantId: number,
     body: UpsertMerchantFeeDto[],
@@ -170,13 +164,22 @@ export class ConfigMerchantService {
           create: { merchantId, baseFeeId, ...values },
           update: values,
         });
-
-        await this.feeRedis.deleteMerchantFee(merchantId, baseFeeId);
       }
     });
+
+    const baseFeeIds = [...new Set(body.map((fee) => fee.baseFeeId))];
+    await Promise.all(
+      baseFeeIds.map((baseFeeId) =>
+        this.feeRedis.deleteMerchantFee(merchantId, baseFeeId),
+      ),
+    );
   }
 
-  /** Applies a batch of shareholder changes atomically. */
+  /**
+   * Applies a batch of shareholder changes atomically, then drops the merchant's
+   * cached shareholder list. After the commit, for the reason `upsertProvider`
+   * gives.
+   */
   async upsertAgentShareholder(
     merchantId: number,
     body: UpsertMerchantAgentShareholderDto[],
@@ -198,10 +201,10 @@ export class ConfigMerchantService {
           create: { merchantId, agentId, percentagePerAgent },
           update: { percentagePerAgent },
         });
-
-        await this.feeRedis.deleteAgentShareholder(merchantId);
       }
     });
+
+    await this.feeRedis.deleteAgentShareholder(merchantId);
   }
 
   /**

@@ -11,6 +11,7 @@ import {
   Min,
 } from 'class-validator';
 import { SettlementModeEnum } from '@app/microservice';
+import { INSTANT_SLOT_MINUTES } from 'apps/settlement/src/policy';
 import {
   ApiDateProperty,
   DtoHelper,
@@ -244,8 +245,10 @@ function describeRelease(policy: {
   const times = [...(policy.releaseTimes ?? [])].sort();
 
   switch (policy.mode) {
+    // Not "immediately": the enqueuer cuts INSTANT into slots, so a payment is
+    // released at the next slot boundary, plus the runner's pickup.
     case SettlementModeEnum.INSTANT:
-      return 'immediately on capture';
+      return `within about ${INSTANT_SLOT_MINUTES} minutes of capture`;
 
     case SettlementModeEnum.FOLLOW_UPSTREAM:
       return 'when the upstream settles';

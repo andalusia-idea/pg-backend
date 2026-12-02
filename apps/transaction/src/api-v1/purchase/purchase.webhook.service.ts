@@ -39,11 +39,14 @@ import {
  * the notification permanently. So `retry` is only ever true for a failure that
  * a later attempt could plausibly get past - never for something that will
  * still be true in five minutes.
+ *
+ * Nothing here answers `retry: true` since `503a602` removed the provider
+ * re-read, the one step whose failure asked for a retry. A failure now throws,
+ * and the controller answers 500 for it all the same.
  */
 export type WebhookOutcome = { retry: boolean; reason: string };
 
 const done = (reason: string): WebhookOutcome => ({ retry: false, reason });
-const askRetry = (reason: string): WebhookOutcome => ({ retry: true, reason });
 
 /** Statuses a transaction can never move out of. */
 const TERMINAL_STATUSES: readonly TransactionStatusEnum[] = [
@@ -73,19 +76,21 @@ export class PurchaseWebhookService {
   /**
    * Settle a purchase from a provider payment notification.
    *
-   * The notification is a **trigger**, never a source of truth - MotionPay
-   * publishes no callback signature, so a forged `SUCCESS` would otherwise
-   * credit a merchant. The authoritative status is re-read over an
-   * authenticated call before anything is written.
+   * **The status and `paidAt` in the notification are written as they are.**
+   * Until `503a602` this re-read the status from the provider over an
+   * authenticated call first; nothing does now. MotionPay publishes no callback
+   * signature, so the only thing between a forged `SUCCESS` and a credited
+   * merchant is the origin allowlist in the provider's callback translator.
+   * `docs/batch/settlement-explained.md` (§10) records what that means for
+   * settlement.
    *
    * The flow, and every step's failure is deliberate:
    *
    * 1. log the raw payload - evidence first, matched or not;
    * 2. find our transaction; unknown means stop, no retry will help;
    * 3. terminal already means stop, which is what makes retries idempotent;
-   * 4. confirm the real status with the provider;
-   * 5. write the outcome - fees only on SUCCESS;
-   * 6. notify the merchant, separately and non-fatally.
+   * 4. write the outcome the notification carries - fees only on SUCCESS;
+   * 5. notify the merchant, separately and non-fatally.
    */
   async handle(payload: UpstreamWebhookQrisDto): Promise<WebhookOutcome> {
     const purchase = await this.findPurchase(payload.providerReference);
@@ -119,7 +124,7 @@ export class PurchaseWebhookService {
   }
 
   /**
-   * Write the confirmed outcome, then notify the merchant.
+   * Write the notification's outcome, then notify the merchant.
    *
    * **Every terminal status is written, not just SUCCESS.** An expired QR that
    * only ever updated on payment would sit PENDING forever, and the whole point

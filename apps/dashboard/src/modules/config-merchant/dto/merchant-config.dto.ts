@@ -90,12 +90,3 @@ export class MerchantConfigDto {
   @ApiProperty({ type: MerchantBaseFeeConfigDto, isArray: true })
   fees: MerchantBaseFeeConfigDto[];
 }
-
-export class MerchantIntervalDto {
-  constructor(data: MerchantIntervalDto) {
-    DtoHelper.assign(this, data);
-  }
-
-  @ApiProperty()
-  userId: number;
-}

@@ -52,13 +52,10 @@ const DEV_BASE_FEES = [
     feeProviderFixed: '0',
     feeProviderPercentage: '0.8',
   },
-  {
-    providerName: ProviderNameEnum.MOTIONPAY,
-    paymentMethodName: PaymentMethodNameEnum.QRIS,
-    transactionType: TransactionTypeEnum.TOPUP,
-    feeProviderFixed: '0',
-    feeProviderPercentage: '0.8',
-  },
+  // No MOTIONPAY + QRIS + TOPUP row: QRIS carries PURCHASE only (migration
+  // 20261105200000), so such a row would never match a transaction, and the
+  // dashboard's base-fee POST refuses it. Top-ups use INTERNAL's TRANSFERBANK
+  // row below.
   {
     providerName: ProviderNameEnum.MOTIONPAY,
     paymentMethodName: PaymentMethodNameEnum.TRANSFERBANK,

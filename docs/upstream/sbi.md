@@ -17,9 +17,9 @@ Sources, all cross-checked on 2026-11-26:
 
 All three are in `C:\le\andalusia\sbi`, outside this repository.
 
-> **Credentials are currently staged into `apps/transaction/.env.example`.**
-> That file is tracked, unlike `.env.local` and `.env.test`. They are not in
-> committed history yet. See §8.
+> **Credentials belong in `.env.local` only.** `apps/transaction/.env.example`
+> is tracked, and it carries the `SBI_*` keys empty. Checked 2026-12-03: no
+> commit has ever carried their values (`7bd58d8` added them empty). See §8.
 
 ---
 
@@ -387,12 +387,13 @@ products at all, what a PENDING one looks like, and what response SBI expects.
   would take it and every one after would collide
 - Callback translation, origin allowlist, and the shared `DisbursementWebhookService`
 - Manual endpoints for balance, status and a real payout, disabled in production
+- The `DisbursementService.route()` branch (`7bd58d8`), so a merchant routed to
+  SBI reaches `SbiService.createTransfer`
 
 ### Open
 
 | Gap | Where |
 |---|---|
-| **No SBI branch in `DisbursementService.route()`** — a merchant routed here falls through to `No payout client for routed provider` | `disbursement.service.ts` |
 | **`SBI_BASE_URL` is empty.** `getOrThrow` accepts `""`, so every call fails as a *transport* failure → `outcomeUnknown` → payout held PENDING for ever | §8 |
 | **No status checker.** `transactionStatus` is reachable only from the manual controller, so `02`/`08`/`94`/`98` hold a reservation with nothing to release it | §7 |
 | `RC:31` has no reversal path | §4 |
@@ -451,12 +452,8 @@ that way.
 
 > Credentials for this account are in `C:\le\andalusia\sbi\notes SBI.txt`, which
 > also holds the dashboard login and a Google Authenticator seed. They belong in
-> `.env.local` only. At the time of writing they are **staged into the tracked
-> `.env.example`** but not yet committed:
->
-> ```
-> git restore --staged --worktree apps/transaction/.env.example
-> ```
+> `.env.local` only. The tracked `.env.example` carries the keys empty, and no
+> commit has carried their values (checked 2026-12-03).
 
 ---
 

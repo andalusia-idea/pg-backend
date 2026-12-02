@@ -23,8 +23,10 @@ export type MotionPayTransferTranslation =
  * **This callback is even weaker than the QRIS one.** It carries no signature,
  * no secret, and — unlike QRIS — no amount, so there is nothing in the body to
  * corroborate against at all. It is a bare "transaction X is now Y" from an
- * unauthenticated source, for a flow that moves money *out*. Treating it as
- * anything but a hint to go and re-read the real status would be indefensible.
+ * unauthenticated source, for a flow that moves money *out*. Since `503a602`
+ * the settlement path writes that status without re-reading it from the
+ * provider, so the origin allowlist below is the only check it gets
+ * (`docs/batch/settlement-explained.md`, §10).
  */
 @Injectable()
 export class MotionPayTransferCallbackService {

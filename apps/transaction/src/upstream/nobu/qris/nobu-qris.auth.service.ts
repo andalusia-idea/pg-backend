@@ -124,8 +124,10 @@ export class NobuQrisAuthService {
   }
 
   private async resolveToken(): Promise<string> {
+    // The same key as the 401 path in `authorizedRequest`. This read used to
+    // say SBI, so a token refreshed after a 401 went where it was never read.
     const shared = await this.tokenRedis.getOrRefresh({
-      providerName: ProviderNameEnum.SBI,
+      providerName: ProviderNameEnum.NOBU,
       context: NOBU_TOKEN_CONTEXT,
       refresh: () => this.mintToken(),
     });

@@ -18,11 +18,14 @@ import { DisbursementCommonService } from './disbursement-common.service';
 /**
  * What the caller should answer the provider with. Mirrors the pay-in flow:
  * `retry` only for a failure a later attempt could plausibly get past.
+ *
+ * Nothing here answers `retry: true` since `503a602` removed the provider
+ * re-read, the one step whose failure asked for a retry. A failure now throws,
+ * and the controller answers 500 for it all the same.
  */
 export type WebhookOutcome = { retry: boolean; reason: string };
 
 const done = (reason: string): WebhookOutcome => ({ retry: false, reason });
-const askRetry = (reason: string): WebhookOutcome => ({ retry: true, reason });
 
 /** Statuses a transaction can never move out of. */
 const TERMINAL_STATUSES: readonly TransactionStatusEnum[] = [
@@ -53,16 +56,16 @@ export class DisbursementWebhookService {
   /**
    * Settle a payout from a provider notification.
    *
-   * Identical in shape to the pay-in settlement, and identical in principle:
-   * the notification is a **trigger**, never a source of truth. Here the case
-   * is stronger still - MotionPay's transfer callback carries no signature and
-   * no amount, so there is nothing in the body to corroborate against. The
-   * authoritative status is re-read over an authenticated call before anything
-   * is written.
+   * Identical in shape to the pay-in settlement. **The status in the
+   * notification is written as it is:** until `503a602` this re-read it from
+   * the provider over an authenticated call first, and nothing does now.
+   * MotionPay's transfer callback carries no signature and no amount, so the
+   * origin allowlist in the provider's callback translator is the only check
+   * before money moves (`docs/batch/settlement-explained.md`, §10).
    *
    * The one structural difference from pay-in: the lookup is by **our**
-   * `systemReference`, because that is what the transfer status endpoint is
-   * keyed by and what their callback echoes back - the opposite of QRIS.
+   * `systemReference`, because that is what their callback echoes back - the
+   * opposite of QRIS.
    */
   async handle(payload: UpstreamWebhookTransferDto): Promise<WebhookOutcome> {
     const disbursement = await this.findDisbursement(payload.systemReference);
