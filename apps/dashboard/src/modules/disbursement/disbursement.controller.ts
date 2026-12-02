@@ -2,6 +2,7 @@ import { Body, Controller, Get, Post, Query } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiBody,
+  ApiCreatedResponse,
   ApiOkResponse,
   ApiOperation,
   ApiTags,
@@ -23,6 +24,11 @@ import {
 import { DisbursementCallbackActionDto } from './dto/disbursement-callback-action.dto';
 import { DisbursementService } from './disbursement.service';
 import { DisbursementTransactionDto } from './dto/disbursement-transaction.dto';
+import {
+  ResolveDisbursementDto,
+  ResolveDisbursementResultDto,
+  StuckDisbursementQueryDto,
+} from './dto/resolve-disbursement.dto';
 
 @ApiTags('Transactions')
 @ApiBearerAuth()
@@ -93,6 +99,54 @@ export class DisbursementController {
     return new ResponseDto({
       status: ResponseStatus.SUCCESS,
       message: 'Merchant notified',
+    });
+  }
+
+  /**
+   * Payouts PENDING for longer than `olderThanHours` (default 24), oldest
+   * first, with no date window (B10). The ones to check with the provider
+   * and resolve.
+   */
+  @Get('stuck')
+  @Roles(...TRANSACTION_OPERATOR_ROLES)
+  @CheckPolicies()
+  @ApiOperation({ summary: 'Disbursements PENDING longer than N hours' })
+  @ApiOkResponse({ type: DisbursementTransactionDto, isArray: true })
+  findStuck(
+    @Pagination() pageable: Pageable,
+    @Query() query: StuckDisbursementQueryDto,
+  ): Promise<Page<DisbursementTransactionDto>> {
+    return this.disbursementService.findStuck(pageable, query);
+  }
+
+  /**
+   * Resolve a PENDING payout by hand, as SUCCESS or FAILED, with a mandatory
+   * reason (B10). Moves the reservation as a provider callback would, then
+   * notifies the merchant. 409 when the payout is no longer PENDING or holds
+   * no reservation, 404 when it does not exist.
+   */
+  @Post('resolve')
+  @Roles(...TRANSACTION_OPERATOR_ROLES)
+  @CheckPolicies()
+  @ApiOperation({
+    summary: 'Resolve a PENDING disbursement as SUCCESS or FAILED',
+  })
+  @ApiBody({ type: ResolveDisbursementDto })
+  @ApiCreatedResponse({ type: ResolveDisbursementResultDto })
+  async resolve(
+    @CurrentAuthInfo() authInfo: AuthInfoDto,
+    @Body() dto: ResolveDisbursementDto,
+  ): Promise<ResponseDto<ResolveDisbursementResultDto>> {
+    const data = await this.disbursementService.resolve(authInfo, dto);
+    const resolved = `Disbursement ${dto.disbursementId} resolved as ${dto.status}.`;
+    const notified = data.merchantNotification.delivered
+      ? ' The merchant was notified.'
+      : ` The merchant was not notified: ${data.merchantNotification.detail}`;
+
+    return new ResponseDto({
+      status: ResponseStatus.UPDATED,
+      message: resolved + notified,
+      data,
     });
   }
 }

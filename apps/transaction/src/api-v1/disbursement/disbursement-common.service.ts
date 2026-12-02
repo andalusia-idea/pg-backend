@@ -29,28 +29,19 @@ import { DEFAULT_SYSTEM_REFERENCE_LENGTH } from '../transaction.helper';
 import { CreateTransferRequestDto } from './disbursement.dto';
 import Decimal from 'decimal.js';
 import {
-  BalanceBucketEnum,
-  BalanceDirectionEnum,
   BalanceHolderTypeEnum,
-  BalanceLeg,
   BalanceMovement,
-  BalanceReasonEnum,
+  BalanceMovementError,
   BalanceService,
   BalanceTx,
   BalanceSourceTypeEnum,
-  INTERNAL_HOLDER_ID,
+  buildPayoutCompleted,
+  buildPayoutFailed,
 } from '@app/balance';
 import { SbiService } from '../../upstream/sbi';
 
 /** Prisma's unique-constraint violation. */
 const UNIQUE_VIOLATION = 'P2002';
-
-/** Just enough of a `DisbursementFeeDetail` row to build the payout legs from. */
-type PayoutFeeDetail = {
-  type: FeeTypeEnum;
-  nominal: Decimal;
-  agentId: number | null;
-};
 
 /**
  * What a disbursement means, independent of which rail carries it.
@@ -269,10 +260,27 @@ export class DisbursementCommonService {
       isPaid: boolean;
     },
   ): Promise<void> {
+    // The legs come from `@app/balance`'s payout builders, which the
+    // dashboard also uses when an admin resolves a stuck payout (B10), so the
+    // same outcome moves the same money whoever records it.
+    //
+    // `netNominal` is the row's, the exact figure `reserve()` credited to
+    // RESERVED; the merchant fee detail's `nominal` is a different number.
+    const holder = {
+      holderType: BalanceHolderTypeEnum.MERCHANT,
+      holderId: merchantId,
+    };
+
     if (!isPaid) {
       await this.balanceService.post(
         tx,
-        this.buildPayoutFailed(disbursementId, merchantId, netNominal),
+        buildPayoutFailed({
+          sourceType: BalanceSourceTypeEnum.DISBURSEMENT,
+          sourceId: disbursementId,
+          holder,
+          netNominal,
+          createdBy: SYSTEM_USER_ID,
+        }),
       );
       return;
     }
@@ -284,157 +292,31 @@ export class DisbursementCommonService {
       select: { type: true, nominal: true, agentId: true },
     });
 
-    await this.balanceService.post(
-      tx,
-      this.buildPayoutCompleted(
-        disbursementId,
-        merchantId,
+    let movement: BalanceMovement;
+    try {
+      movement = buildPayoutCompleted({
+        sourceType: BalanceSourceTypeEnum.DISBURSEMENT,
+        sourceId: disbursementId,
+        holder,
         netNominal,
         feeDetails,
-      ),
-    );
-  }
-
-  /**
-   * The payout worked: consume the merchant's reservation, and pay out the fees
-   * that were earned by it.
-   *
-   * ```
-   * MERCHANT | RESERVED  | DEBIT  | netNominal
-   * INTERNAL | AVAILABLE | CREDIT | internalFee
-   * AGENT    | AVAILABLE | CREDIT | agentFee      (one per agent)
-   * ```
-   *
-   * **`netNominal` comes from the row, not from the fee details.** It has to be
-   * the exact figure `reserve()` credited to RESERVED, or the debit leaves a
-   * residue stuck in that bucket forever - and the nightly check would not
-   * notice, because entries and snapshot would still agree. The merchant fee
-   * detail carries `nominal`, a *different* number on the same DTO, so reading
-   * it from there is the one mistake this signature exists to prevent.
-   *
-   * **The fees land in AVAILABLE, not PENDING.** PENDING models "waiting for an
-   * upstream to settle", and this money came out of the merchant's already
-   * settled balance - there is nothing to wait for. It would also strand there:
-   * the settlement batch claims purchases, never disbursements.
-   *
-   * **The provider fee gets no leg**, same as a pay-in: the upstream keeps it
-   * and it never reaches a balance we track. Net across the holders is
-   * therefore `-(nominal + providerFee)` - exactly the money that left.
-   */
-  private buildPayoutCompleted(
-    disbursementId: number,
-    merchantId: number,
-    netNominal: Decimal,
-    feeDetails: PayoutFeeDetail[],
-  ): BalanceMovement {
-    const legs: BalanceLeg[] = [
-      {
-        holderType: BalanceHolderTypeEnum.MERCHANT,
-        holderId: merchantId,
-        amount: netNominal,
-        bucket: BalanceBucketEnum.RESERVED,
-        direction: BalanceDirectionEnum.DEBIT,
-      },
-    ];
-
-    for (const feeDetail of feeDetails) {
-      // A fee of exactly nothing gets no leg, for the same reason a pay-in's
-      // does not: a 0% agent shareholder or a zero internal fee is
-      // configuration, and `assertPositiveMoney` would throw on it and roll
-      // back a payout the upstream has already made. Unlike a pay-in this can
-      // never empty the movement - the merchant's RESERVED debit above is
-      // `netNominal`, which reserve() never accepted as zero.
-      const nominal = new Decimal(feeDetail.nominal);
-
-      if (FeeTypeEnum.INTERNAL === feeDetail.type) {
-        if (nominal.isZero()) continue;
-
-        legs.push({
-          holderType: BalanceHolderTypeEnum.INTERNAL,
-          holderId: INTERNAL_HOLDER_ID,
-          amount: nominal,
-          bucket: BalanceBucketEnum.AVAILABLE,
-          direction: BalanceDirectionEnum.CREDIT,
+        createdBy: SYSTEM_USER_ID,
+      });
+    } catch (error) {
+      // An agent fee with no agent cannot be credited to anyone. Without the
+      // builder's check the id would reach Prisma as null and surface as a
+      // foreign-key error several frames away from the row that caused it.
+      if (error instanceof BalanceMovementError) {
+        this.logger.error({
+          msg: 'Agent fee detail has no agentId; cannot credit it',
+          disbursementId,
         });
+        throw TransactionException.internalError();
       }
-
-      if (FeeTypeEnum.AGENT === feeDetail.type) {
-        // An agent fee with no agent cannot be credited to anyone. Without this
-        // the id reaches Prisma as null and surfaces as a foreign-key error
-        // several frames away from the row that caused it. Checked before the
-        // zero skip: a fee row with no agent is a defect worth seeing whatever
-        // it is worth.
-        if (feeDetail.agentId === null) {
-          this.logger.error({
-            msg: 'Agent fee detail has no agentId; cannot credit it',
-            disbursementId,
-            nominal: feeDetail.nominal.toFixed(2),
-          });
-          throw TransactionException.internalError();
-        }
-
-        if (nominal.isZero()) continue;
-
-        legs.push({
-          holderType: BalanceHolderTypeEnum.AGENT,
-          holderId: feeDetail.agentId,
-          amount: nominal,
-          bucket: BalanceBucketEnum.AVAILABLE,
-          direction: BalanceDirectionEnum.CREDIT,
-        });
-      }
+      throw error;
     }
 
-    return {
-      reason: BalanceReasonEnum.PAYOUT_COMPLETED,
-      sourceType: BalanceSourceTypeEnum.DISBURSEMENT,
-      sourceId: disbursementId,
-      createdBy: SYSTEM_USER_ID,
-      legs,
-    };
-  }
-
-  /**
-   * The payout did not happen: give the reservation back, whole.
-   *
-   * ```
-   * MERCHANT | RESERVED  | DEBIT  | netNominal
-   * MERCHANT | AVAILABLE | CREDIT | netNominal
-   * ```
-   *
-   * No fee legs. The fee is earned by a payout that works, so there is nothing
-   * to credit and - because nothing was credited at reservation time - nothing
-   * to reverse either. `PAYOUT_FAILED` is a transfer reason, so `post()`
-   * asserts these two net to zero for the merchant.
-   */
-  private buildPayoutFailed(
-    disbursementId: number,
-    merchantId: number,
-    netNominal: Decimal,
-  ): BalanceMovement {
-    const legs: BalanceLeg[] = [
-      {
-        holderType: BalanceHolderTypeEnum.MERCHANT,
-        holderId: merchantId,
-        amount: netNominal,
-        bucket: BalanceBucketEnum.RESERVED,
-        direction: BalanceDirectionEnum.DEBIT,
-      },
-      {
-        holderType: BalanceHolderTypeEnum.MERCHANT,
-        holderId: merchantId,
-        amount: netNominal,
-        bucket: BalanceBucketEnum.AVAILABLE,
-        direction: BalanceDirectionEnum.CREDIT,
-      },
-    ];
-    return {
-      reason: BalanceReasonEnum.PAYOUT_FAILED,
-      sourceType: BalanceSourceTypeEnum.DISBURSEMENT,
-      sourceId: disbursementId,
-      createdBy: SYSTEM_USER_ID,
-      legs,
-    };
+    await this.balanceService.post(tx, movement);
   }
 
   /** One row per party. Agents are itemised rather than collapsed to a total. */

@@ -78,21 +78,51 @@ export class DisbursementWebhookService {
     }
 
     if (TERMINAL_STATUSES.includes(disbursement.status)) {
-      this.logger.debug({
-        msg: 'Transfer callback for an already-settled transaction, ignoring',
-        disbursementId: disbursement.id,
-        status: disbursement.status,
-      });
+      this.logAlreadyFinal(disbursement, payload);
       return done('already terminal');
     }
 
-    const settled = await this.settle(disbursement, payload);
+    const outcome = await this.settle(disbursement, payload);
 
+    if (outcome === 'already-final') return done('already terminal');
     return done(
-      settled
+      outcome === 'settled'
         ? `settled as ${payload.status}`
         : `recorded as ${payload.status}, not terminal`,
     );
+  }
+
+  /**
+   * A callback for a payout that is already final is ignored. When it names a
+   * different final status, say so loudly: since B10 an admin can resolve a
+   * stuck payout from the dashboard, and a provider later reporting the
+   * opposite outcome means that decision, and the money it moved, needs a
+   * second look. The callback itself is in `WebhookLog` either way.
+   */
+  private logAlreadyFinal(
+    disbursement: DisbursementRow,
+    payload: UpstreamWebhookTransferDto,
+  ): void {
+    const contradicts =
+      TERMINAL_STATUSES.includes(payload.status) &&
+      payload.status !== disbursement.status;
+
+    if (contradicts) {
+      this.logger.warn({
+        msg: 'Transfer callback contradicts the final status already recorded; ignoring it',
+        disbursementId: disbursement.id,
+        recordedStatus: disbursement.status,
+        callbackStatus: payload.status,
+        providerReference: payload.providerReference,
+      });
+      return;
+    }
+
+    this.logger.debug({
+      msg: 'Transfer callback for an already-settled transaction, ignoring',
+      disbursementId: disbursement.id,
+      status: disbursement.status,
+    });
   }
 
   /**
@@ -126,13 +156,21 @@ export class DisbursementWebhookService {
    * are recoverable - `2427cc7` is the matching lesson from the other
    * direction, where a terminal row left its reservation stranded.
    *
-   * @returns whether this callback settled the payout.
+   * **The write is conditional on PENDING**, as `markFailed`'s is. The guard
+   * in `handle` reads the status first, but something can finish the payout
+   * between that read and this write: a second callback, or, since B10, an
+   * admin resolving it from the dashboard. Whoever moved it out of PENDING
+   * owns its balance effect, so this then posts nothing and notifies nobody.
+   *
+   * @returns `settled` when this callback finished the payout, `not-terminal`
+   *   when it only recorded a PENDING status, `already-final` when something
+   *   else finished it first.
    */
   private async settle(
     disbursement: DisbursementRow,
     // confirmed: UpstreamTransferStatusResponseDto,
     payload: UpstreamWebhookTransferDto,
-  ): Promise<boolean> {
+  ): Promise<'settled' | 'not-terminal' | 'already-final'> {
     const isTerminal = TERMINAL_STATUSES.includes(payload.status);
     const isPaid = payload.status === TransactionStatusEnum.SUCCESS;
 
@@ -140,9 +178,9 @@ export class DisbursementWebhookService {
     // confirmed settlement is the best record we have of when it happened.
     const paidAt = isPaid ? new Date() : null;
 
-    await this.prismaMaster.$transaction(async (tx) => {
-      await tx.disbursementTransaction.update({
-        where: { id: disbursement.id },
+    const moved = await this.prismaMaster.$transaction(async (tx) => {
+      const { count } = await tx.disbursementTransaction.updateMany({
+        where: { id: disbursement.id, status: TransactionStatusEnum.PENDING },
         data: {
           status: payload.status,
           paidAt,
@@ -153,9 +191,11 @@ export class DisbursementWebhookService {
           }),
         },
       });
+      if (count === 0) return false;
+
       // The one branch that must not be taken on a non-terminal status: this
       // is what releases or consumes the reservation.
-      if (!isTerminal) return;
+      if (!isTerminal) return true;
 
       await this.common.postPayoutOutcome(tx, {
         disbursementId: disbursement.id,
@@ -163,7 +203,18 @@ export class DisbursementWebhookService {
         netNominal: disbursement.netNominal,
         isPaid,
       });
+      return true;
     });
+
+    if (!moved) {
+      this.logger.warn({
+        msg: 'Payout left PENDING after this callback read it; not settling it again',
+        disbursementId: disbursement.id,
+        callbackStatus: payload.status,
+        providerReference: payload.providerReference,
+      });
+      return 'already-final';
+    }
 
     if (!isTerminal) {
       // Warn rather than log: the provider has told us it does not know what
@@ -177,7 +228,7 @@ export class DisbursementWebhookService {
         providerReference: payload.providerReference,
       });
 
-      return false;
+      return 'not-terminal';
     }
 
     this.logger.log({
@@ -193,7 +244,7 @@ export class DisbursementWebhookService {
       payload.status,
     );
 
-    return true;
+    return 'settled';
   }
 
   /**

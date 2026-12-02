@@ -1,4 +1,5 @@
 import { ProviderNameEnum, TransactionStatusEnum } from '@app/microservice';
+import { Logger } from '@nestjs/common';
 import Decimal from 'decimal.js';
 import { DisbursementWebhookService } from './disbursement.webhook.service';
 
@@ -34,7 +35,7 @@ describe('DisbursementWebhookService.handle', () => {
   const NET_NOMINAL = new Decimal('15678.00');
 
   let findUniqueOrThrow: jest.Mock;
-  let update: jest.Mock;
+  let updateMany: jest.Mock;
   let webhookCreate: jest.Mock;
   let postPayoutOutcome: jest.Mock;
   let findMerchantWebhookUrl: jest.Mock;
@@ -68,20 +69,22 @@ describe('DisbursementWebhookService.handle', () => {
     }) as never;
 
   beforeEach(() => {
-    findUniqueOrThrow = jest.fn().mockResolvedValue(row(TransactionStatusEnum.PENDING));
-    update = jest.fn().mockResolvedValue(undefined);
+    findUniqueOrThrow = jest
+      .fn()
+      .mockResolvedValue(row(TransactionStatusEnum.PENDING));
+    updateMany = jest.fn().mockResolvedValue({ count: 1 });
     webhookCreate = jest.fn().mockResolvedValue(undefined);
     postPayoutOutcome = jest.fn().mockResolvedValue(undefined);
     // Returning no URL keeps `notifyMerchant` a no-op without an HTTP mock;
     // these tests are about the money, not the notification.
     findMerchantWebhookUrl = jest.fn().mockResolvedValue({ payoutUrl: null });
 
-    const tx = { disbursementTransaction: { update } };
+    const tx = { disbursementTransaction: { updateMany } };
     const prismaMaster = {
       disbursementTransaction: { findUniqueOrThrow },
       webhookLog: { create: webhookCreate },
-      $transaction: jest.fn(async (run: (client: unknown) => Promise<unknown>) =>
-        run(tx),
+      $transaction: jest.fn(
+        async (run: (client: unknown) => Promise<unknown>) => run(tx),
       ),
     };
 
@@ -115,8 +118,10 @@ describe('DisbursementWebhookService.handle', () => {
     await service.handle(callback(TransactionStatusEnum.PENDING));
 
     expect(webhookCreate).toHaveBeenCalled();
-    expect(update).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: DISBURSEMENT_ID } }),
+    expect(updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: DISBURSEMENT_ID, status: TransactionStatusEnum.PENDING },
+      }),
     );
   });
 
@@ -170,5 +175,43 @@ describe('DisbursementWebhookService.handle', () => {
 
     expect(postPayoutOutcome).not.toHaveBeenCalled();
     expect(outcome.reason).toBe('already terminal');
+  });
+
+  /**
+   * B10: the write is conditional on PENDING. Something can finish the payout
+   * between the guard's read and the write - a second callback, or an admin
+   * resolving it from the dashboard - and whoever moved it owns the money.
+   */
+  it('posts nothing and notifies nobody when the payout left PENDING after the read', async () => {
+    updateMany.mockResolvedValue({ count: 0 });
+
+    const outcome = await service.handle(
+      callback(TransactionStatusEnum.SUCCESS),
+    );
+
+    expect(postPayoutOutcome).not.toHaveBeenCalled();
+    expect(findMerchantWebhookUrl).not.toHaveBeenCalled();
+    expect(outcome).toEqual({ retry: false, reason: 'already terminal' });
+  });
+
+  /**
+   * A provider reporting the opposite of an admin's resolve is the case B10
+   * makes possible; it is ignored, but warned about rather than logged at
+   * debug level.
+   */
+  it('warns when a callback contradicts the final status already recorded', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    findUniqueOrThrow.mockResolvedValue(row(TransactionStatusEnum.SUCCESS));
+
+    await service.handle(callback(TransactionStatusEnum.FAILED));
+    await service.handle(callback(TransactionStatusEnum.SUCCESS));
+
+    expect(postPayoutOutcome).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toMatchObject({
+      recordedStatus: TransactionStatusEnum.SUCCESS,
+      callbackStatus: TransactionStatusEnum.FAILED,
+    });
+    warn.mockRestore();
   });
 });

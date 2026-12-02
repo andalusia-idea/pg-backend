@@ -79,11 +79,18 @@ describe('top-up and withdrawal wiring', () => {
 
   /**
    * B9: notify-merchant needs `HttpModule` and `MerchantNotificationService`
-   * in both modules. A missing one only shows at boot, so it is checked here.
+   * in both modules. B10: the disbursement module's resolve also needs the
+   * ledger writer, from `@app/balance`'s global module as in the app. A
+   * missing one only shows at boot, so it is checked here.
    */
-  it('resolves the purchase and disbursement modules with notify-merchant', async () => {
+  it('resolves the purchase and disbursement modules with notify-merchant and resolve', async () => {
     const moduleRef = await Test.createTestingModule({
-      imports: [AppGlobalsStub, PurchaseModule, DisbursementModule],
+      imports: [
+        AppGlobalsStub,
+        BalanceLedgerModule,
+        PurchaseModule,
+        DisbursementModule,
+      ],
     }).compile();
 
     expect(moduleRef.get(PurchaseService)).toBeInstanceOf(PurchaseService);
