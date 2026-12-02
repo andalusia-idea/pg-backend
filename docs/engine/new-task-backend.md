@@ -1,6 +1,6 @@
 # Backend Tasks for a Complete Dashboard Integration
 
-**As of:** 2026-12-01 · **Backend:** `pg-backend` `687855f`, plus B8–B9 · **Frontend:** `PG-Dashboard` `9d15eaf` (B11, B8 and B9 checked against `c570928`)
+**As of:** 2026-12-02 · **Backend:** `pg-backend` `e6203b0`, plus B12 · **Frontend:** `PG-Dashboard` `9d15eaf` (B11, B8 and B9 checked against `c570928`)
 
 **Progress:**
 - **Done 2026-11-30:** B1–B7, checked against frontend `9d15eaf`. B7 is done for `MANUAL` approval; `API` approval became a task of its own, B31.
@@ -10,7 +10,9 @@
   - notify-merchant is built for purchases and disbursements;
   - refresh-status answers 422 until B10 builds it.
 
-  Checked against the frontend's buttons at `c570928`. Not yet committed when this was written.
+  Checked against the frontend's buttons at `c570928`. Committed in `d6a5f2a`, with its docs in `e6203b0`.
+- **Reordered 2026-12-02:** the [Suggested order](#suggested-order) now starts with the tasks that need no decision from the backend dev. Everything else is in [Open decisions](#open-decisions), each with the question it waits on.
+- **Done 2026-12-02:** B12, manual balance adjustment: `POST` and `GET balance/adjustment`, SUPER_ADMIN and ADMIN only. Run against a real Postgres (PGlite, every migration), 21 of 21 checks. Not yet committed when this was written.
 - **Committed and pushed:** B1–B3 in `9201475`, B4–B7 in `ca09b82`.
 - **Re-checked after the push (2026-11-30), backend `19af703` against frontend `9d15eaf`:**
   - every frontend call was matched again, with the same result as the Summary below;
@@ -19,7 +21,7 @@
 - **Verified live, 2026-11-30:** B4–B7 ran against a real database (a throwaway copy built from every migration and the dev seeds). 61 of 61 checks passed, including two approvals at the same instant, and 30 existing routes still answer. The full list is in `dashboard-migration.md`'s 2026-11-30 (second change) block.
 - **Deferred:** B13, file upload, as decided on 2026-11-30.
 - **Not compared yet:** the frontend's three commits after `9d15eaf` (`59fbea8`, `27435c2`, `c570928`). By their messages they answer its To do #1–#3: the D21 withdrawal body, the top-up `nominal` as a string, and PENDING-only top-up buttons. The next comparison checks them.
-- **Remaining:** 20 of the 31 tasks are open.
+- **Remaining:** 19 of the 31 tasks are open.
 
 Each finished task has a ✅ block under its heading with what was built and where it differs from the plan.
 
@@ -47,7 +49,7 @@ The full call-by-call matrix is in [Appendix A](#appendix-a--every-frontend-call
 | ✅ Route exists and works | 57 | Shape checked in earlier passes (`dashboard-migration.md` §2); 6 of them since 2026-11-30 (B4–B7), and 4 since 2026-12-01 (B11, and B9's two notify-merchants) |
 | 🟡 Route exists but is not built | 2 | `refresh-status` on purchases and disbursements: 422 `NOT_IMPLEMENTED` until B10 |
 | ❌ No route at all | 7 | 404 today. Four are reconciliation, out of dashboard scope per D5. Three were removed on 2026-12-01: B8's settle and B9's two resend-callbacks, whose buttons the frontend removes |
-| Backend route nothing calls | 1 | `GET merchant/:merchantId/interval` (leftover) |
+| Backend route nothing calls | 3 | `GET merchant/:merchantId/interval` (leftover), and B12's two routes until the frontend builds its screen |
 
 **Done 2026-11-30, the three P0s:**
 - **B1:** every read is limited to the caller. A MERCHANT sees itself, an AGENT itself and its merchants; anyone else's id is a 403.
@@ -67,9 +69,11 @@ The full call-by-call matrix is in [Appendix A](#appendix-a--every-frontend-call
 - **Settle** and **Resend Callback** are removed, together with their buttons.
 - **Refresh Status** answers 422 until B10 builds the provider status inquiry it needs.
 
+**Done 2026-12-02, manual balance adjustment (B12):** an admin corrects any holder's balance, bucket by bucket, with a mandatory reason, and reads the history. No bucket goes below zero, and a reservation a PENDING payout or withdrawal still holds can't be released this way.
+
 The biggest gaps left, in order:
 
-1. **Nothing can resolve a payout stuck in PENDING, or correct a balance (B10, B12, P1).** Manual balance adjustment is also the only fix for a withdrawal row with no reservation. B10 now also covers Refresh Status for purchases and payouts, which answers 422 until then.
+1. **Nothing can resolve a payout stuck in PENDING (B10, P1).** Since B12 a balance can be corrected by hand, but not by releasing a reservation a PENDING payout still holds: a later callback would move that money again. That waits for B10's manual resolve, item 6 of the Suggested order. B10 also covers Refresh Status for purchases and payouts, which answers 422 until then.
 2. **Withdrawals are approved by hand only (B31, P2).** "Approve via API" answers 422 until a provider payout exists for withdrawals.
 
 File upload (B13) is no longer a gap for now: it is deferred to a future release, and `receiptImage` stays a free string.
@@ -89,7 +93,7 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 | B9 | Purchase/disbursement resend-callback, refresh-status, notify-merchant (stubs) | P1 | Stub | ✅ Done 2026-12-01 (notify-merchant built, resend-callback removed; refresh-status moves to B10) |
 | B10 | Resolve payouts that stay PENDING (status inquiry or manual resolve), and B9's refresh-status | P1 | Missing feature | Open |
 | B11 | `POST user/change-password` and `PATCH user/profile` (D36) | P1 | Missing route | ✅ Done 2026-12-01 |
-| B12 | Manual balance adjustment (D22, Step 12) | P1 | Missing feature | Open |
+| B12 | Manual balance adjustment (D22, Step 12) | P1 | Missing feature | ✅ Done 2026-12-02 |
 | B13 | File upload and storage for merchant documents and top-up receipts | P1 | Missing feature | ⏸ Deferred (future release) |
 | B14 | Settlement: honour a method's own policy under a non-`FOLLOW_UPSTREAM` `'*'` (D34) | P1 | Settlement correctness | Open |
 | B15 | Settlement: resolve a provider per run before a second QRIS provider goes live | P1 | Settlement correctness | Open |
@@ -190,6 +194,7 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 | `merchant/:merchantId/provider`, `/agent-shareholder`, `/settlement-policy` | SUPER_ADMIN, ADMIN (`MERCHANT_TERMS_ROLES`) |
 | `fee/config` | SUPER_ADMIN, ADMIN, MERCHANT (`BASE_FEE_READ_ROLES`) **(changed, temporary:** the merchant config page loads it for every role; see B30) |
 | `balance/aggregate/internal`, `/merchant`, `/agent` | SUPER_ADMIN, ADMIN (`BALANCE_AGGREGATE_ROLES`) |
+| `balance/adjustment`, POST and GET (B12) | SUPER_ADMIN, ADMIN (`BALANCE_ADJUSTMENT_ROLES`, named apart so widening the readers of totals never widens who may change them) |
 | `transactions/*` list routes | all four, scoped (`DASHBOARD_ROLES`) |
 | `transactions/*/refresh-status`, `/notify-merchant`, `transactions/topup/approve`, `/reject`, `transactions/withdraw/approve`, `/reject`, `settlement/*` (`resend-callback` and `settlement/settle` removed in B8–B9) | SUPER_ADMIN, ADMIN (`TRANSACTION_OPERATOR_ROLES`). Top-up approve and reject since B5 |
 | `transactions/topup` (create, B4) | MERCHANT (`TOPUP_REQUESTER_ROLES`), holder from the token. Decided with B4: no agent top-ups, and no admin creating one on a merchant's behalf |
@@ -462,6 +467,8 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 > - Item 1 below is the payout half.
 > - The purchase half is a QRIS status read, such as MotionPay's `getQrisStatus`, applied as a callback would be.
 > - Decide first how the dashboard reaches the provider calls: its §1 ground rule allows no inter-service call.
+>
+> **2026-12-02: split in the Suggested order.** Items 2 and 3 below need no decision and are item 6 there. Item 1 and refresh-status wait for the §1 decision. Since B12, a balance adjustment refuses to release a reservation a PENDING payout still holds, so item 2 is the only way to resolve one.
 
 - **Why:**
   - Since `f9a5a88`, a payout the provider can't confirm keeps its reservation while PENDING. Those are Jatelindo `A01`/`E99`/`E18`, and SBI `08`/`94`/`98` since `7bd58d8`.
@@ -523,6 +530,35 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
   - SUPER_ADMIN can't set a password under 16.
 
 ### B12. Manual balance adjustment (D22, Step 12)
+
+> **✅ Done 2026-12-02.**
+>
+> - **What was built:**
+>   - `POST balance/adjustment` and `GET balance/adjustment` in `modules/balance/balance.controller.ts`, with `BALANCE_ADJUSTMENT_ROLES` (SUPER_ADMIN, ADMIN);
+>   - the logic in `BalanceAdjustmentService` (`balance-adjustment.service.ts`);
+>   - the shapes in `dto/balance-adjustment.dto.ts`.
+> - **`POST`:**
+>   - **The body:** one holder (`MERCHANT`, `AGENT`, or `INTERNAL` with id 0), one to three legs on different buckets, a mandatory `reason` and an optional `evidence`.
+>   - **What it writes:** each leg is a `BalanceAdjustment` row plus one `MANUAL_ADJUSTMENT` entry for it (`sourceType: ADJUSTMENT`, `sourceId` the row's id), posted through `@app/balance`. Everything commits in one transaction.
+>   - **The answer:** the saved adjustments, each with its `entryId` as a string, and the holder's balance afterwards.
+>   - **`createdBy`:** the caller's id from the token, passed explicitly, because `BalanceAdjustment` isn't in the audit extension's model list.
+> - **`GET`:** the history, newest first and paginated, for one holder (`holderType` and `holderId` together) or for all.
+> - **Guards, all inside the transaction:**
+>   - **Below zero:** a debit larger than its bucket holds is a 422 `INSUFFICIENT_BALANCE`. Each bucket the request touches is locked first, in the ledger's own order.
+>   - **Pending payouts:** a RESERVED debit may not release what the holder's PENDING disbursements and withdrawals still hold. Also a 422.
+>   - **Second clicks:** an identical adjustment (same holder, bucket, direction, amount and reason) saved in the last minute is a 409. Adjustments for one holder are serialized by an advisory lock.
+>   - **Unknown holders:** an unknown merchant or agent is a 404, and an INTERNAL id other than 0 is a 422.
+> - **Differences from the plan below:**
+>   - **The pending-payout guard is new.** The plan said B12 "is needed for the PENDING-payout case". It can't serve there: an adjustment moves money but leaves the payout PENDING, so the payout's later callback, or a withdrawal's reject, would move the same money again. B12 refuses that, and B10's manual resolve (Suggested order item 6) is the fix for a stuck payout. Stranded reservations, whose transaction is already final, can be released.
+>   - **The duplicate guard is new.** An adjustment's entry is keyed by its own new id, so the ledger's unique key can't catch a double submit.
+>   - **A request can have more than one leg,** so a move between buckets can't half-happen.
+>   - **Deleted merchants and agents can be adjusted,** and so can PENDING.
+> - **Tests:**
+>   - `balance-adjustment.service.spec.ts`, 20 tests, with the real ledger writer and the app's real validation pipe;
+>   - the wiring spec, which now boots the balance module.
+>
+>   All 337 tests in `apps/dashboard` and `libs` pass, and `tsc` and ESLint are clean.
+> - **Run against a real Postgres:** Docker wasn't running, so the run used PGlite from `node_modules`, with all 27 auth, config and transaction migrations. It drove the real service, ledger writer and generated client: 21 of 21 checks. Not covered: two admins at the same instant, since PGlite runs one session at a time.
 
 - **Why:** the only way to correct a balance. It is needed for the PENDING-payout case above, and for the earlier stranded reservations (`2427cc7`). `BalanceAdjustment` exists in the schema (Step 1), but nothing writes it.
 - **Build:**
@@ -719,15 +755,97 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 
 ## Suggested order
 
+> **Reordered 2026-12-02,** while the backend dev is unavailable. Items 5–10 need no decision from them: each has its plan settled in this doc, in `settlement-batching-implementation.md`, or in the code it copies. Everything that does need a decision is in [Open decisions](#open-decisions), with the question to ask. The old item 5 (B10 and B12) is now split between items 5 and 6 and that section.
+
 1. ✅ **B1–B3 together — done 2026-11-30.** They touched every controller once, and the frontend needed no change. B3's decision: agents no longer register merchants.
 2. ✅ **B4–B7 — done 2026-11-30.** D21's contract was decided first. B7 covers `MANUAL` approval; `API` approval is B31. B13 is deferred to a future release.
 3. ✅ **B11 — done 2026-12-01.** The frontend's forms work against it unchanged. ADMIN needs 16 characters, as SUPER_ADMIN does.
 4. ✅ **B8 and B9 — done 2026-12-01.** Settle and resend-callback are removed, and notify-merchant is built. Refresh-status answers 422 until B10.
-5. **B10, B12.** Needed as soon as real payouts run. B10 now includes B9's refresh-status, for purchases and payouts. B31 belongs with them, if withdrawals should go out by API: it shares B10's never-confirmed-payout problem.
-6. **B14–B16.** Before any merchant uses a `'*'` non-`FOLLOW_UPSTREAM` policy with purchases, before a second QRIS provider, and before SBI/NOBU activation.
-7. **P2**, as product decisions land.
+5. ✅ **B12 — done 2026-12-02.** Admin-only `POST` and `GET balance/adjustment`. Beyond the plan, it refuses to release a reservation a PENDING payout or withdrawal still holds, and a second identical submit within a minute. A stuck payout therefore still needs item 6.
+6. **B10, the manual half: items 2 and 3.** An admin resolves a PENDING payout to SUCCESS or FAILED with a mandatory reason, and a list shows payouts PENDING longer than N hours.
+   - **Dashboard only.** It copies what `apps/transaction` already does in `markFailed`: an `updateMany` on `status: PENDING`, then the movements `postPayoutOutcome` posts.
+   - **Share the movement builders** (`buildPayoutCompleted`, `buildPayoutFailed`) through `libs/balance`, as B9 did with the webhook body, so the two apps can't drift.
+   - **A late callback is already ignored** once the row is out of PENDING (`TERMINAL_STATUSES` guard). The callback's own update is by id after that read, so make it conditional on PENDING too.
+   - **Afterwards,** offer B9's notify-merchant on the resolved row, or send it automatically as the callback does.
+   - Item 1 and refresh-status stay in the table below.
+7. **Small routes and guards: B26, B25, B24, B17.** Each is small, and each plan is already written under its heading.
+   - **B26:** fan a `'*'` `FOLLOW_UPSTREAM` policy out over purchase methods only (`runsFor()` in `apps/settlement/src/settlement/enqueuer.service.ts`). This ends 144 logged errors a day per merchant.
+   - **B25:** refuse retiring a provider with in-force or upcoming windows, next to `assertProvidersCanRetire()`.
+   - **B24:** `GET super-admin/provider-names`, with `configured`, and `integrated` false for SBI and NOBU until B16.
+   - **B17:** add `GET permissions/me` now. Make `GET permissions` admin-only only after the frontend switches, or every non-admin menu breaks.
+8. **B30, the items with no decision in them:**
+   - the dev seed's `MOTIONPAY` / `QRIS` / `TOPUP` base fee;
+   - the `INSTANT` `releases` wording in `settlement-policy.dto.ts`;
+   - `ProviderDto`'s comment;
+   - Nobu's token cached under `ProviderNameEnum.SBI`;
+   - `docs/upstream/sbi.md` §6;
+   - removing `GET merchant/:merchantId/interval`;
+   - the stale fee cache after a delete in `apps/config`.
+
+   Add two notes from B9 (`dashboard-migration.md`, 2026-12-01 block):
+   - the webhook services' comments that still describe the removed status re-read;
+   - the unused `askRetry`.
+9. **B18, settlement run and batch history reads.** Read-only, with the shapes suggested under its heading. Agree them with the frontend, which has no screen yet.
+10. **B14, built for review.** Latent today. Of its two options, build the smaller one: a `'*'` run skips methods that have their own in-force policy. It changes what the settlement engine claims, so hold it for the backend dev's review before it reaches `main`.
+
+**Everything else waits for an answer.** The questions are in [Open decisions](#open-decisions), below.
+
+**Any time, no code:** compare the frontend's commits after `9d15eaf` against the backend (see Progress).
 
 Each time a task lands, record it in `dashboard-migration.md` (§2 row status, and the D-number it closes), so the frontend's next comparison picks it up.
+
+---
+
+## Open decisions
+
+**As of 2026-12-02.** Every open task appears either in the Suggested order (items 5–10) or here. B30 is split item by item.
+
+Part 1 is the questions to answer; part 2 is what is being built without an answer, in case anything there should change first.
+
+**Part 1: questions to answer, most urgent first**
+
+| # | Task | Who decides | The question |
+|---|---|---|---|
+| 1 | B10 item 1 and refresh-status, B31 | Backend dev | How does the dashboard reach the provider calls in `apps/transaction`? §1 rules out inter-service calls. The ways named so far: an internal endpoint or queue in `apps/transaction`; the provider clients moved into a library; or a request row that `apps/transaction` picks up itself. One answer unblocks all three |
+| 2 | B31 | Backend dev | Which provider pays a withdrawal approved by `API`? The fee was charged at create from the merchant's routed provider, so paying through another changes the real cost |
+| 3 | B14 | Backend dev | Confirm the fix: a `'*'` run skips methods with their own in-force policy (being built as item 10, held for review). Or fan every mode out per method, as `FOLLOW_UPSTREAM` does? |
+| 4 | Provider callbacks (B9 note) | Backend dev | Since `503a602`, the webhook services trust the callback body, and the IP allowlists are the only gate. Is that the intended design, or should the status re-read come back? Their comments still describe the re-read; item 8 fixes them either way |
+| 5 | B16 | Backend dev | Until SBI and NOBU are finished, should `POST super-admin/provider` refuse to activate them? Today only the frontend's "not integrated yet" caution stops an admin routing merchants to a provider that can't carry the money |
+| 6 | B16 | The providers, through the backend dev | SBI: base URL, a live capture to check the signature, callback IPs, the `RC:31` reversal path. NOBU: its payin API |
+| 7 | Merchant webhook URLs (B9 note) | Backend dev | Refuse private and link-local addresses at registration, `169.254.169.254` included? Both apps POST to whatever a merchant registers. A UAT setup that registers one would need an exception |
+| 8 | Merchant notifications (B9 note) | Backend dev | They go out unsigned. When does Step 13 of `merchant-signature-implementation.md` resume? |
+| 9 | B30: `totalFeeCut` | Backend dev | Go ahead and skip the MERCHANT row in `mapFeeDetails`? It changes the figure on every listing, to the frontend's own definition (nominal minus net nominal) |
+| 10 | B30: credentials | Backend dev (an action, not a choice) | Have the MotionPay and Jatelindo credentials in git history since `7bd58d8` been rotated? |
+| 11 | B11 | Backend dev | A password change leaves issued tokens valid until they expire, because the JWT carries no password version. Acceptable, or should a change end the other sessions? |
+| 12 | B19, and B13 when it returns | Backend dev | Storage: MinIO, as Step 13 plans, and who provisions it? Does the reconciliation app (B20) take Step 14, the statement comparison? Step 14 also needs each upstream's export format |
+| 13 | B22 | Backend dev | Add a retire for a policy row that hasn't taken effect yet, or document the procedure? |
+| 14 | B27 | Backend dev | Refuse non-purchase methods on the policy POST, as the base-fee POST checks transaction types? Item 7's B26 removes the log noise either way |
+| 15 | B30: D10 | Backend dev | How to baseline migrations on the dev database, which has tables from `db push` but no migration history? |
+| 16 | B30: callback principal | Backend dev | Give NOBU its own principal (e.g. `RESERVED_01`, id 6), instead of sharing `SYSTEM_05` with SBI? |
+| 17 | B30: `DEV_PROVIDERS` | Backend dev | Every dev reseed activates SBI and NOBU. Intended? |
+| 18 | B30: withdrawal fees | Backend dev, product | Agent and USDT withdrawals pay no fee since B6. Keep that, or add a fee model? |
+| 19 | B30: registrar 0% shareholders | Product, with the frontend | Should the shareholder tab's even split skip the 0% rows from merchants agents registered before B3? |
+| 20 | B20 | Product, with the frontend | Hide Reconciliation until its app exists (the frontend's W17)? |
+| 21 | B21 | Product | May a merchant read its own settlement terms? If yes, a small read route |
+| 22 | B23 | Product | May a merchant's shareholders be cleared to none? Today a batch that deletes them all is refused |
+| 23 | B28 | Product | Build notifications, or remove the bell? |
+| 24 | B29 | A partner | Its holiday rules, before `businessDaysOnly` can be built |
+| 25 | B15 | Nobody; it waits for B16 | Only matters once a second QRIS provider can carry money |
+| 26 | B30: `BASE_FEE_READ_ROLES` | The frontend | Drop MERCHANT once the merchant config page loads `fee/config` for admins only. Nothing to decide; listed so it isn't lost |
+
+**Part 2: being built without an answer, unless one of these should change**
+
+| Task | What will be built | Where it reaches |
+|---|---|---|
+| B12 (built 2026-12-02) | Refuse an adjustment that takes a bucket below zero, or that releases what a PENDING payout or withdrawal still holds in RESERVED. A move between buckets is two legs in one request. A second identical adjustment within a minute is a 409. MERCHANT, AGENT and INTERNAL holders, deleted ones included; any bucket, PENDING included; SUPER_ADMIN and ADMIN only; a reason is mandatory, evidence optional | `apps/dashboard` |
+| B10, items 2 and 3 | Resolve a payout to SUCCESS or FAILED with a mandatory reason, only while it is PENDING. The merchant is notified automatically, as the callback does. The payout movement builders move to `libs/balance`, and the payout callback's update becomes conditional on PENDING | `apps/dashboard`, `libs/balance`, `apps/transaction` |
+| B14 | The smaller option, held for review (question 3) | `apps/settlement` |
+| B26 | The `'*'` `FOLLOW_UPSTREAM` fan-out covers purchase methods only | `apps/settlement` |
+| B25 | Retiring a provider is refused while it has in-force or upcoming windows | `apps/dashboard` |
+| B24 | A route, `GET super-admin/provider-names`, rather than a `common/div` value | `apps/dashboard` |
+| B17 | `GET permissions/me` first. `GET permissions` becomes admin-only only after the frontend switches | `apps/dashboard` |
+| B30: fee cache | Deleting a merchant fee or shareholder clears its Redis entry too, after the commit | `apps/config` |
+| B30: Nobu token | Nobu's token is cached under `NOBU`, not `SBI` | `apps/transaction` |
 
 ---
 
@@ -743,11 +861,11 @@ Generated from `src/api/*.ts` (frontend) and `apps/dashboard/src/**/*.controller
 | 4 | PATCH | `agent-detail/update/:id` | `src/api/agent.api.ts:45` | `update` (`modules/agent-detail/agent-detail.controller.ts:83`) | `AGENT_ADMIN_ROLES` | ✅ Exists |
 | 5 | GET | `agent/:id/merchants` | `src/api/agent.api.ts:17` | `findMerchantsByAgentId` (`modules/config-agent/config-agent.controller.ts:25`) | `AGENT_READ_ROLES` | ✅ Exists |
 | 6 | POST | `auth-info` | `src/api/auth.api.ts:16` | `authInfo` (`auth/auth.controller.ts:36`) | none (exempt) | ✅ Exists |
-| 7 | GET | `balance/agent/:id` | `src/api/balance.api.ts:15` | `agentBalance` (`modules/balance/balance.controller.ts:83`) | `AGENT_READ_ROLES` | ✅ Exists |
-| 8 | GET | `balance/aggregate/agent` | `src/api/balance.api.ts:11` | `aggregateAgent` (`modules/balance/balance.controller.ts:59`) | `BALANCE_AGGREGATE_ROLES` | ✅ Exists |
-| 9 | GET | `balance/aggregate/internal` | `src/api/balance.api.ts:7` | `aggregateInternal` (`modules/balance/balance.controller.ts:41`) | `BALANCE_AGGREGATE_ROLES` | ✅ Exists |
-| 10 | GET | `balance/aggregate/merchant` | `src/api/balance.api.ts:19` | `aggregateMerchant` (`modules/balance/balance.controller.ts:50`) | `BALANCE_AGGREGATE_ROLES` | ✅ Exists |
-| 11 | GET | `balance/merchant/:id` | `src/api/balance.api.ts:23` | `merchantBalance` (`modules/balance/balance.controller.ts:69`) | `DASHBOARD_ROLES` | ✅ Exists |
+| 7 | GET | `balance/agent/:id` | `src/api/balance.api.ts:15` | `agentBalance` (`modules/balance/balance.controller.ts:140`) | `AGENT_READ_ROLES` | ✅ Exists |
+| 8 | GET | `balance/aggregate/agent` | `src/api/balance.api.ts:11` | `aggregateAgent` (`modules/balance/balance.controller.ts:81`) | `BALANCE_AGGREGATE_ROLES` | ✅ Exists |
+| 9 | GET | `balance/aggregate/internal` | `src/api/balance.api.ts:7` | `aggregateInternal` (`modules/balance/balance.controller.ts:63`) | `BALANCE_AGGREGATE_ROLES` | ✅ Exists |
+| 10 | GET | `balance/aggregate/merchant` | `src/api/balance.api.ts:19` | `aggregateMerchant` (`modules/balance/balance.controller.ts:72`) | `BALANCE_AGGREGATE_ROLES` | ✅ Exists |
+| 11 | GET | `balance/merchant/:id` | `src/api/balance.api.ts:23` | `merchantBalance` (`modules/balance/balance.controller.ts:126`) | `DASHBOARD_ROLES` | ✅ Exists |
 | 12 | GET | `common/div` | `src/api/config-common.api.ts:6` | `findManyByDiv` (`modules/config-common/config-common.controller.ts:21`) | `DASHBOARD_ROLES` | ✅ Exists |
 | 13 | GET | `fee/config` | `src/api/provider.api.ts:6` | `findAllConfig` (`modules/config-fee/config-fee.controller.ts:20`) | `BASE_FEE_READ_ROLES` | ✅ Exists |
 | 14 | POST | `login` | `src/api/auth.api.ts:7` | `login` (`auth/auth.controller.ts:26`) | public (`@PublicApi()`) | ✅ Exists |
@@ -804,6 +922,6 @@ Generated from `src/api/*.ts` (frontend) and `apps/dashboard/src/**/*.controller
 | 65 | GET | `user/profile` | `src/api/user.api.ts:6` | `profile` (`modules/user/user.controller.ts:36`) | `DASHBOARD_ROLES` | ✅ Exists |
 | 66 | PATCH | `user/profile` | `src/api/user.api.ts:15` | `updateProfile` (`modules/user/user.controller.ts:49`) | `DASHBOARD_ROLES` | ✅ Exists (B11) |
 
-**Backend route nothing calls:** `GET merchant/:merchantId/interval` (`modules/config-merchant/config-merchant.controller.ts:41`), see B30. `GET app` and `GET health` are infrastructure.
+**Backend route nothing calls:** `GET merchant/:merchantId/interval` (`modules/config-merchant/config-merchant.controller.ts:41`), see B30. Since B12, also `POST` and `GET balance/adjustment` (`modules/balance/balance.controller.ts:98`, `:113`), until the frontend builds its screen. `GET app` and `GET health` are infrastructure.
 
 Backend handler paths are relative to `apps/dashboard/src/`.
