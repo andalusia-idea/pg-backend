@@ -59,6 +59,42 @@ export class RetireProviderDto {
   name: ProviderNameEnum;
 }
 
+/**
+ * One name `ProviderNameEnum` allows, and where it stands (B24).
+ *
+ * The enum is the list of upstreams this system has a client for, and nothing
+ * else serves it, so the frontend kept a hand copy for Activate New Provider.
+ * That copy drifted the first time the enum grew. `INTERNAL` is left out: the
+ * migrations insert it, and it can be neither activated nor retired.
+ */
+export class ProviderNameDto {
+  constructor(data: ProviderNameDto) {
+    DtoHelper.assign(this, data);
+  }
+
+  @ApiProperty({ enum: ProviderNameEnum, example: ProviderNameEnum.MOTIONPAY })
+  name: ProviderNameEnum;
+
+  /**
+   * A `config.Provider` row exists, active or retired: exactly the names
+   * `GET super-admin/provider` returns. Activate New Provider offers the names
+   * where this is false; a retired one is re-activated from its own row.
+   */
+  @ApiProperty()
+  configured: boolean;
+
+  /** Configured and not retired. */
+  @ApiProperty()
+  active: boolean;
+
+  /**
+   * False while the provider cannot carry real traffic (SBI and NOBU today,
+   * until B16). Activating one is still accepted; this is for the warning.
+   */
+  @ApiProperty()
+  integrated: boolean;
+}
+
 /** A configured upstream, as stored. */
 export class ProviderDto {
   constructor(

@@ -4,6 +4,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import {
   CreateAdminDto,
   ProviderDto,
+  ProviderNameDto,
   ResetPasswordDto,
   RetireProviderDto,
   SettlementWindowDto,
@@ -16,6 +17,7 @@ import {
   LOCKED_MACHINE_PASSWORD,
   MACHINE_USER_ID,
   ProviderNameEnum,
+  PROVIDERS_NOT_YET_INTEGRATED,
   ROLE_ID,
 } from '@app/microservice';
 import { ApiError } from '../shared/exception';
@@ -670,6 +672,12 @@ export class SuperAdminService {
    * screen says the partner is gone while transactions keep arriving at it.
    * Deactivate its fees first, and this will then let it through.
    *
+   * **Also refused while it has a settlement window in force or upcoming**
+   * (B25). Settlement reads windows by payment method with no provider filter,
+   * so a retired provider's window keeps deciding payout times, and
+   * `assertSettlementWindowsAreUsable` then refuses the upsert that would close
+   * it. Set each window's `effectiveTo` first.
+   *
    * Already-retired providers are accepted and skipped: the desired end state
    * is already true, and the read says so. A provider that was never activated
    * is a 422 instead, because at that point the name is more likely a typo or
@@ -714,8 +722,9 @@ export class SuperAdminService {
     dtos: RetireProviderDto[],
   ): Promise<string[]> {
     const names = dtos.map((dto) => dto.name);
+    const now = new Date();
 
-    const [stored, liveFees] = await Promise.all([
+    const [stored, liveFees, liveWindows] = await Promise.all([
       this.prismaMaster.provider.findMany({
         where: { name: { in: names } },
         select: { name: true, deletedAt: true },
@@ -734,6 +743,28 @@ export class SuperAdminService {
           transactionType: true,
         },
       }),
+      // In force or upcoming: anything not yet ended. Settlement's window read
+      // has no provider filter, so retiring leaves these deciding payout times,
+      // and once the provider is retired the window upsert refuses to close
+      // them. An upcoming one would start applying for a retired provider.
+      this.prismaMaster.upstreamSettlementWindow.findMany({
+        where: {
+          providerName: { in: names },
+          deletedAt: null,
+          OR: [{ effectiveTo: null }, { effectiveTo: { gt: now } }],
+        },
+        select: {
+          providerName: true,
+          paymentMethodName: true,
+          label: true,
+          effectiveFrom: true,
+        },
+        orderBy: [
+          { paymentMethodName: 'asc' },
+          { label: 'asc' },
+          { effectiveFrom: 'asc' },
+        ],
+      }),
     ]);
 
     const storedByName = new Map(stored.map((row) => [row.name, row]));
@@ -743,6 +774,19 @@ export class SuperAdminService {
       const code = `${fee.providerName}_${fee.paymentMethodName}_${fee.transactionType}`;
       feeCodesByProvider.set(fee.providerName, [
         ...(feeCodesByProvider.get(fee.providerName) ?? []),
+        code,
+      ]);
+    }
+
+    const windowCodesByProvider = new Map<string, string[]>();
+    for (const window of liveWindows) {
+      const code =
+        `${window.paymentMethodName} ${window.label}` +
+        (window.effectiveFrom > now
+          ? ` from ${window.effectiveFrom.toISOString()}`
+          : '');
+      windowCodesByProvider.set(window.providerName, [
+        ...(windowCodesByProvider.get(window.providerName) ?? []),
         code,
       ]);
     }
@@ -766,13 +810,36 @@ export class SuperAdminService {
         return;
       }
 
+      // Both reasons in one message, so the operator fixes them in one pass.
+      const reasons: string[] = [];
+
       const feeCodes = feeCodesByProvider.get(dto.name) ?? [];
       if (feeCodes.length > 0) {
-        fields[`[${index}].name`] =
+        reasons.push(
           `still has ${feeCodes.length} active base fee` +
-          `${feeCodes.length === 1 ? '' : 's'} (${feeCodes.join(', ')}) - ` +
-          'deactivate those first, or merchants keep routing to a provider no ' +
-          'dropdown offers any more';
+            `${feeCodes.length === 1 ? '' : 's'} (${feeCodes.join(', ')}) - ` +
+            'deactivate those first, or merchants keep routing to a provider ' +
+            'no dropdown offers any more',
+        );
+      }
+
+      const windowCodes = windowCodesByProvider.get(dto.name) ?? [];
+      if (windowCodes.length > 0) {
+        reasons.push(
+          `still has ${windowCodes.length} settlement window` +
+            `${windowCodes.length === 1 ? '' : 's'} in force or upcoming ` +
+            `(${windowCodes.join(', ')}) - ` +
+            (row.deletedAt === null
+              ? 'close those first by setting their effectiveTo, because ' +
+                'retiring leaves them in force and the window upsert refuses a ' +
+                'retired provider'
+              : 'it is already retired, so re-activate it, close those by ' +
+                'setting their effectiveTo, and retire it again'),
+        );
+      }
+
+      if (reasons.length > 0) {
+        fields[`[${index}].name`] = reasons.join('; ');
         return;
       }
 
@@ -801,6 +868,33 @@ export class SuperAdminService {
     });
 
     return providers.map<ProviderDto>((provider) => new ProviderDto(provider));
+  }
+
+  /**
+   * Every name `ProviderNameEnum` allows except `INTERNAL`, in enum order, with
+   * whether it is configured, active and integrated (B24).
+   *
+   * Read from master for the same reason as the screen's other reads: it
+   * activates and re-reads at once.
+   */
+  async findAllProviderName(): Promise<ProviderNameDto[]> {
+    const stored = await this.prismaMaster.provider.findMany({
+      select: { name: true, deletedAt: true },
+    });
+    const storedByName = new Map(stored.map((row) => [row.name, row]));
+
+    return Object.values(ProviderNameEnum)
+      .filter((name) => name !== ProviderNameEnum.INTERNAL)
+      .map((name) => {
+        const row = storedByName.get(name);
+
+        return new ProviderNameDto({
+          name,
+          configured: row !== undefined,
+          active: row !== undefined && row.deletedAt === null,
+          integrated: !PROVIDERS_NOT_YET_INTEGRATED.includes(name),
+        });
+      });
   }
 
   /**

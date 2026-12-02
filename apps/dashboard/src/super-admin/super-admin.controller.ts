@@ -13,6 +13,7 @@ import { ParseDtoArrayPipe, ResponseDto, ResponseStatus } from '../shared';
 import {
   CreateAdminDto,
   ProviderDto,
+  ProviderNameDto,
   ResetPasswordDto,
   RetireProviderDto,
   SettlementWindowDto,
@@ -95,7 +96,9 @@ export class SuperAdminController {
       'it still has an active base fee: nothing in the routing path reads this ' +
       'table, so retiring a provider with live fees would hide it from the UI ' +
       'and keep sending transactions to it. Deactivate its fees first. ' +
-      'INTERNAL cannot be retired at all.',
+      'Also refused while it has a settlement window in force or upcoming: ' +
+      'retiring would leave the window in force with no way to close it. ' +
+      'Set its effectiveTo first. INTERNAL cannot be retired at all.',
   })
   @ApiBody({ type: RetireProviderDto, isArray: true })
   @ApiCreatedResponse({ type: ResponseDto })
@@ -118,6 +121,20 @@ export class SuperAdminController {
   @ApiOkResponse({ type: ProviderDto, isArray: true })
   async findAllProvider(): Promise<ProviderDto[]> {
     return this.service.findAllProvider();
+  }
+
+  @Get('provider-names')
+  @ApiOperation({
+    summary: 'Every provider name the system has a client for',
+    description:
+      'Lists ProviderNameEnum, except INTERNAL, with configured (a row exists, ' +
+      'active or retired), active, and integrated (false while the provider ' +
+      'cannot carry real traffic: SBI and NOBU today). The source for Activate ' +
+      'New Provider, so the screen needs no hand copy of the enum.',
+  })
+  @ApiOkResponse({ type: ProviderNameDto, isArray: true })
+  async findAllProviderName(): Promise<ProviderNameDto[]> {
+    return this.service.findAllProviderName();
   }
 
   @Post('settlement-window')
