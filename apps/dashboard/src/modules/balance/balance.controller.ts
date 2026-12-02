@@ -1,19 +1,40 @@
-import { Controller, Get, Param, ParseIntPipe } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  ParseIntPipe,
+  Post,
+  Query,
+} from '@nestjs/common';
 import {
   ApiBearerAuth,
+  ApiBody,
+  ApiCreatedResponse,
   ApiOkResponse,
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
 import {
   AGENT_READ_ROLES,
+  BALANCE_ADJUSTMENT_ROLES,
   BALANCE_AGGREGATE_ROLES,
   DASHBOARD_ROLES,
 } from '../../auth/auth.constant';
 import { CheckPolicies, CurrentAuthInfo, Roles } from '../../auth/decorator';
 import { AuthInfoDto } from '../../auth/dto/auth-info.dto';
 import { CallerScopeService } from '../../auth/scope';
+import { Page, Pagination } from '../../shared/pagination';
+import type { Pageable } from '../../shared/pagination';
+import { ResponseDto, ResponseStatus } from '../../shared/response.dto';
+import { BalanceAdjustmentService } from './balance-adjustment.service';
 import { BalanceService } from './balance.service';
+import {
+  BalanceAdjustmentDto,
+  BalanceAdjustmentResultDto,
+  CreateBalanceAdjustmentDto,
+  FilterBalanceAdjustmentDto,
+} from './dto/balance-adjustment.dto';
 import {
   BalanceAgentDto,
   BalanceDto,
@@ -31,6 +52,7 @@ import {
 export class BalanceController {
   constructor(
     private readonly balanceService: BalanceService,
+    private readonly adjustments: BalanceAdjustmentService,
     private readonly callerScope: CallerScopeService,
   ) {}
 
@@ -63,6 +85,41 @@ export class BalanceController {
   @ApiOkResponse({ type: BalanceDto })
   aggregateAgent(): Promise<BalanceDto> {
     return this.balanceService.aggregateBalanceAgent();
+  }
+
+  /**
+   * Correct one holder's balance by hand (B12). Each leg moves one bucket one
+   * way, and every leg commits together or none does. A reason is mandatory.
+   *
+   * 422 when a debit would take a bucket below zero, 409 when the same
+   * adjustment was saved for this holder in the last minute, 404 for an
+   * unknown merchant or agent.
+   */
+  @Post('adjustment')
+  @Roles(...BALANCE_ADJUSTMENT_ROLES)
+  @CheckPolicies()
+  @ApiOperation({ summary: 'Correct a holder balance by hand' })
+  @ApiBody({ type: CreateBalanceAdjustmentDto })
+  @ApiCreatedResponse({ type: BalanceAdjustmentResultDto })
+  async createAdjustment(
+    @CurrentAuthInfo() authInfo: AuthInfoDto,
+    @Body() dto: CreateBalanceAdjustmentDto,
+  ): Promise<ResponseDto<BalanceAdjustmentResultDto>> {
+    const data = await this.adjustments.create(authInfo, dto);
+    return new ResponseDto({ status: ResponseStatus.CREATED, data });
+  }
+
+  /** Every manual adjustment, newest first, for one holder or for all. */
+  @Get('adjustment')
+  @Roles(...BALANCE_ADJUSTMENT_ROLES)
+  @CheckPolicies()
+  @ApiOperation({ summary: 'Manual balance adjustment history' })
+  @ApiOkResponse({ type: BalanceAdjustmentDto, isArray: true })
+  findAdjustments(
+    @Pagination() pageable: Pageable,
+    @Query() filter: FilterBalanceAdjustmentDto,
+  ): Promise<Page<BalanceAdjustmentDto>> {
+    return this.adjustments.findAll(pageable, filter);
   }
 
   /** A MERCHANT may read its own, an AGENT the merchants it holds a share in. */

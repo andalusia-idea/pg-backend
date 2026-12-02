@@ -6,6 +6,9 @@ import {
 import { Global, Module } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { CallerScopeService } from '../auth/scope';
+import { BalanceAdjustmentService } from './balance/balance-adjustment.service';
+import { BalanceController } from './balance/balance.controller';
+import { BalanceModule } from './balance/balance.module';
 import { DisbursementController } from './disbursement/disbursement.controller';
 import { DisbursementModule } from './disbursement/disbursement.module';
 import { DisbursementService } from './disbursement/disbursement.service';
@@ -93,6 +96,23 @@ describe('top-up and withdrawal wiring', () => {
     expect(moduleRef.get(DisbursementController)).toBeInstanceOf(
       DisbursementController,
     );
+
+    await moduleRef.close();
+  });
+
+  /**
+   * B12: the adjustment service takes the ledger writer from `@app/balance`'s
+   * global module, next to the balance module's own read service.
+   */
+  it('resolves the balance module with manual adjustment', async () => {
+    const moduleRef = await Test.createTestingModule({
+      imports: [AppGlobalsStub, BalanceLedgerModule, BalanceModule],
+    }).compile();
+
+    expect(moduleRef.get(BalanceAdjustmentService)).toBeInstanceOf(
+      BalanceAdjustmentService,
+    );
+    expect(moduleRef.get(BalanceController)).toBeInstanceOf(BalanceController);
 
     await moduleRef.close();
   });

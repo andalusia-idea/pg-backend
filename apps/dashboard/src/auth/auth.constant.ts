@@ -121,6 +121,15 @@ export const WITHDRAW_REQUESTER_ROLES: ROLE[] = [ROLE.AGENT, ROLE.MERCHANT];
 export const BALANCE_AGGREGATE_ROLES: ROLE[] = [ROLE.SUPER_ADMIN, ROLE.ADMIN];
 
 /**
+ * Roles permitted to correct a holder's balance by hand (B12), and to read
+ * the history of those corrections.
+ *
+ * Named apart from `BALANCE_AGGREGATE_ROLES` although it lists the same two:
+ * widening who may read totals must never widen who may change them.
+ */
+export const BALANCE_ADJUSTMENT_ROLES: ROLE[] = [ROLE.SUPER_ADMIN, ROLE.ADMIN];
+
+/**
  * Roles permitted to read `GET fee/config`: every provider's base fee.
  *
  * MERCHANT is here only because the frontend's merchant config page loads this
