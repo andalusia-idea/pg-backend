@@ -1,4 +1,4 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { Controller, Get, Param, ParseIntPipe, Query } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOkResponse,
@@ -11,9 +11,18 @@ import { Page, Pagination } from '../../shared/pagination';
 import type { Pageable } from '../../shared/pagination';
 import { PurchaseTransactionDto } from '../purchase/dto/purchase-transaction.dto';
 import { FilterSettlementDto } from './dto/filter-settlement.dto';
+import {
+  FilterSettlementRunDto,
+  FilterStuckSettlementRunDto,
+  SettlementBatchDto,
+  SettlementRunDto,
+} from './dto/settlement-run.dto';
 import { SettlementService } from './settlement.service';
 
-/** Every merchant's settled and unsettled money at once, so admins only. */
+/**
+ * Every merchant's settled and unsettled money at once, and the settlement
+ * engine's run and batch history (B18), so admins only.
+ */
 @ApiTags('Settlement')
 @ApiBearerAuth()
 @Roles(...TRANSACTION_OPERATOR_ROLES)
@@ -41,6 +50,57 @@ export class SettlementController {
     @Query() filter: FilterSettlementDto,
   ): Promise<Page<PurchaseTransactionDto>> {
     return this.settlementService.findAllUnsettled(pageable, filter);
+  }
+
+  @Get('runs')
+  @CheckPolicies()
+  @ApiOperation({
+    summary: 'Settlement runs, newest boundary first',
+    description:
+      "Each run with its batches' totals and an `attention` flag. Filters: " +
+      'merchantId, status, paymentMethodName (a method, or *), and from/to on ' +
+      'dueAt, each on its own. Do not compute durations from the timestamps: ' +
+      'claimedAt is on the database clock, finishedAt on the app clock.',
+  })
+  @ApiOkResponse({ type: SettlementRunDto, isArray: true })
+  findAllRuns(
+    @Pagination() pageable: Pageable,
+    @Query() filter: FilterSettlementRunDto,
+  ): Promise<Page<SettlementRunDto>> {
+    return this.settlementService.findAllRuns(pageable, filter);
+  }
+
+  @Get('runs/stuck')
+  @CheckPolicies()
+  @ApiOperation({
+    summary: 'Settlement runs that need a person, oldest boundary first',
+    description:
+      'FAILED; claimed more than once (RETRIED); RUNNING past the sweeper ' +
+      'lease (LEASE_EXPIRED); or never claimed an hour after its boundary ' +
+      '(OVERDUE). The reason is in `attention`.',
+  })
+  @ApiOkResponse({ type: SettlementRunDto, isArray: true })
+  findStuckRuns(
+    @Pagination() pageable: Pageable,
+    @Query() filter: FilterStuckSettlementRunDto,
+  ): Promise<Page<SettlementRunDto>> {
+    return this.settlementService.findStuckRuns(pageable, filter);
+  }
+
+  @Get('runs/:runId/batches')
+  @CheckPolicies()
+  @ApiOperation({
+    summary: "One settlement run's batches",
+    description:
+      'In the order they were written. A batch holds up to 100 purchases; ' +
+      'GET settlement/settled?batchId= lists them.',
+  })
+  @ApiOkResponse({ type: SettlementBatchDto, isArray: true })
+  findBatchesByRun(
+    @Param('runId', ParseIntPipe) runId: number,
+    @Pagination() pageable: Pageable,
+  ): Promise<Page<SettlementBatchDto>> {
+    return this.settlementService.findBatchesByRun(runId, pageable);
   }
 
   // `POST settlement/settle` was removed (B8, 2026-12-01). It was a stub, and
