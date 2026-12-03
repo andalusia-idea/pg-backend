@@ -137,7 +137,10 @@ export class SettlementRunDto {
   @ApiProperty()
   merchantId: number;
 
-  /** `'*'` is a run of the merchant's default policy: every method at once. */
+  /**
+   * `'*'` is a run of the merchant's default policy: every method that has no
+   * policy of its own (B14).
+   */
   @ApiProperty({ example: 'QRIS' })
   paymentMethodName: string;
 

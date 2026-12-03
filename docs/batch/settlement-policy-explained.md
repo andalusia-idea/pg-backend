@@ -454,6 +454,12 @@ A `DIRECTEWALLET` payment from the same merchant matches only the `'*'` row,
 because `DIRECTEWALLET` is not in `($2, '*')` for that row — so the default
 applies.
 
+> **Enforced at the claim since B14 (2026-12-03).** A method run resolves its
+> policy this way, but a `'*'` run used to claim every method on the default's
+> terms, so whichever run reached a payment first decided which terms applied
+> (D34 in `docs/engine/dashboard-migration.md`). A `'*'` run now leaves the
+> methods with a policy of their own to that policy's runs.
+
 ### No policy at all
 
 A merchant with no matching row is treated as `FOLLOW_UPSTREAM`. That keeps any
@@ -887,8 +893,10 @@ Here is the thing that explains a column you may have wondered about.
 
 A `'*'` policy means "all methods". For the other three modes that is fine — the
 boundary is merchant-wide, so one run with `paymentMethodName = '*'` covers
-everything, and the claim's `($method = '*' OR "paymentMethodName" = $method)`
-does the rest.
+every method, and the claim's `($method = '*' OR "paymentMethodName" = $method)`
+does the rest. Since B14 (2026-12-03) the claim also skips the methods the
+merchant has a policy of its own for, in force at the run (`methodsWithOwnPolicy`
+in `settlement.service.ts`); those methods' own runs settle them.
 
 `FOLLOW_UPSTREAM` cannot work that way. Boundaries come from the **window**, and
 windows are per `(provider, method)`:

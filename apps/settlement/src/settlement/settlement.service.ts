@@ -147,13 +147,17 @@ export class SettlementService {
       return { batches: 0, claimed: 0 };
     }
 
+    // Resolved once, at the same `now` as the cutoff, so every batch of this
+    // run skips the same methods.
+    const skippedMethods = await this.methodsWithOwnPolicy(run, now);
+
     let batches = 0;
     let claimed = 0;
     let slowestBatchMs = 0;
 
     for (;;) {
       const startedAt = Date.now();
-      const count = await this.settleOneBatch(run, cutoff);
+      const count = await this.settleOneBatch(run, cutoff, skippedMethods);
       const batchMs = Date.now() - startedAt;
 
       if (count === 0) break;
@@ -179,9 +183,57 @@ export class SettlementService {
       claimed,
       slowestBatchMs,
       batchTimeoutMs: BATCH_TIMEOUT_MS,
+      // Only a `'*'` run skips anything: the methods its merchant has a policy
+      // of its own for, which that policy's runs settle instead.
+      ...(skippedMethods.length > 0 ? { skippedMethods } : {}),
     });
 
     return { batches, claimed };
+  }
+
+  /**
+   * The methods a `'*'` run must leave alone: those its merchant has a policy
+   * of their own for, in force at `now`. Empty for any other run.
+   *
+   * **Why (B14, D34).** A `'*'` policy in `INSTANT`, `FIXED_DELAY` or
+   * `SCHEDULED` gets one run with `paymentMethodName = '*'`, and its claim used
+   * to take ripe purchases on every method. A method with its own policy still
+   * got its own runs, so whichever run reached a purchase first settled it,
+   * under that run's terms. A `'*'` `INSTANT` merchant with a `QRIS` delay was
+   * paid for QRIS within ten minutes: the early payout this whole design exists
+   * to prevent. `resolveCutoff` already picks the most specific policy for a
+   * method run; this makes the `'*'` run respect the same rule.
+   *
+   * The same in-force test as `resolveCutoff`, at the same `now`. A policy
+   * that has not started yet, has ended or is retired does not count, so the
+   * `'*'` run keeps settling that method until the method's own terms apply,
+   * and again after they stop.
+   *
+   * A method left alone here waits for its own policy's runs. If those never
+   * come (say, `FOLLOW_UPSTREAM` with no window), its purchases wait too, and
+   * show in the "money waiting that should have moved" query. That is the
+   * method's own terms winning, not a new failure.
+   */
+  private async methodsWithOwnPolicy(
+    run: SettlementRunTarget,
+    now: Date,
+  ): Promise<string[]> {
+    if (run.paymentMethodName !== '*') return [];
+
+    const policies = await this.prismaMaster.merchantSettlementPolicy.findMany({
+      where: {
+        merchantId: run.merchantId,
+        paymentMethodName: { not: '*' },
+        effectiveFrom: { lte: now },
+        OR: [{ effectiveTo: null }, { effectiveTo: { gt: now } }],
+        deletedAt: null,
+      },
+      select: { paymentMethodName: true },
+      distinct: ['paymentMethodName'],
+      orderBy: { paymentMethodName: 'asc' },
+    });
+
+    return policies.map((policy) => policy.paymentMethodName);
   }
 
   /**
@@ -199,6 +251,7 @@ export class SettlementService {
   private async settleOneBatch(
     run: SettlementRunTarget,
     cutoff: Date,
+    skippedMethods: readonly string[],
   ): Promise<number> {
     return this.prismaMaster.$transaction(
       async (tx) => {
@@ -207,7 +260,13 @@ export class SettlementService {
           select: { id: true },
         });
 
-        const rows = await this.claimBatch(tx, run, cutoff, batch.id);
+        const rows = await this.claimBatch(
+          tx,
+          run,
+          cutoff,
+          batch.id,
+          skippedMethods,
+        );
 
         if (rows.length === 0) {
           // Returning from inside `$transaction` COMMITS - it does not roll back.
@@ -268,7 +327,7 @@ export class SettlementService {
    * then updating them from JavaScript reopens the window two pods could both
    * pass through.
    *
-   * Four things in here are deliberate:
+   * Five things in here are deliberate:
    *
    * - **Every identifier is quoted.** No `@map` in this repo, so the table is
    *   `"PurchaseTransaction"` with camelCase columns, and Postgres folds
@@ -283,12 +342,16 @@ export class SettlementService {
    *   agent legs, so settling it from the fee rows would move an amount that
    *   was never in `PENDING`. Leaving it unclaimed delays that merchant; the
    *   alternative over-credits them, and an over-credit can be withdrawn.
+   * - **A `'*'` run skips `skippedMethods`,** the methods with a policy of
+   *   their own (`methodsWithOwnPolicy`). For any other run the list is empty,
+   *   and `<> ALL` of an empty array is true, so nothing changes.
    */
   private async claimBatch(
     tx: BalanceTx,
     run: SettlementRunTarget,
     cutoff: Date,
     batchId: number,
+    skippedMethods: readonly string[],
   ): Promise<ClaimedRow[]> {
     const rows = await tx.$queryRaw<ClaimedRow[]>`
       UPDATE "transaction"."PurchaseTransaction"
@@ -306,6 +369,7 @@ export class SettlementService {
           AND p."paidAt" < ${cutoff}
           AND (${run.paymentMethodName} = '*'
               OR p."paymentMethodName" = ${run.paymentMethodName})
+          AND p."paymentMethodName" <> ALL(${[...skippedMethods]}::text[])
           AND EXISTS (
             SELECT 1 FROM "transaction"."PurchaseFeeDetail" fd
             WHERE fd."purchaseId" = p."id" AND fd."deletedAt" IS NULL
@@ -482,8 +546,9 @@ export class SettlementService {
         OR: [{ effectiveTo: null }, { effectiveTo: { gt: now } }],
         deletedAt: null,
       },
-      // Most specific first, then most recently effective. `false` sorts before
-      // `true` in Postgres, so an exact method match beats the '*' default.
+      // Most specific first, then most recently effective. `'*'` sorts below
+      // every upper-case method name, so descending puts an exact method match
+      // ahead of the '*' default.
       orderBy: [{ paymentMethodName: 'desc' }, { effectiveFrom: 'desc' }],
     });
 

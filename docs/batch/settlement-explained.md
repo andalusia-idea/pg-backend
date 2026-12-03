@@ -484,6 +484,7 @@ WHERE "id" IN (
     AND "batchSettlementId" IS NULL
     AND "deletedAt" IS NULL
     AND ('*' = '*' OR "paymentMethodName" = '*')
+    AND "paymentMethodName" <> ALL('{}')      -- methods with a policy of their own (B14); none here
     AND "paidAt" < '2026-10-14 15:00+07'      -- the eligibility predicate
   ORDER BY "paidAt"
   LIMIT 500
