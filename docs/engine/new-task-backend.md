@@ -1,6 +1,6 @@
 # Backend Tasks for a Complete Dashboard Integration
 
-**As of:** 2026-12-03 · **Backend:** `pg-backend` `95e05bf`, plus item 9 of the Suggested order (B18) · **Frontend:** `PG-Dashboard` `9d15eaf` (B11, B8 and B9 checked against `c570928`)
+**As of:** 2026-12-03 · **Backend:** `pg-backend` `7adfb03`, plus item 10 of the Suggested order (B14, on branch `b14-review` for review) · **Frontend:** `PG-Dashboard` `9d15eaf` (B11, B8 and B9 checked against `c570928`)
 
 **Progress:**
 - **Done 2026-11-30:** B1–B7, checked against frontend `9d15eaf`. B7 is done for `MANUAL` approval; `API` approval became a task of its own, B31.
@@ -30,7 +30,8 @@
   - the callback comments brought up to date, and `askRetry` removed.
 
   Run against a real Postgres (PGlite, every migration), 9 of 9 checks. B30 stays open for its items that need a decision. Committed in `c6af9cf`, with its docs in `95e05bf`.
-- **Done 2026-12-03:** B18, settlement run and batch history: `GET settlement/runs`, `GET settlement/runs/stuck` and `GET settlement/runs/:runId/batches`, SUPER_ADMIN and ADMIN only, and an optional `batchId` on `GET settlement/settled`. Run against a real Postgres (PGlite, every migration), with `apps/settlement`'s real runner, sweeper and settlement writing the rows, 15 of 15 checks. The shapes are a proposal until the frontend builds a screen. Not yet committed when this was written.
+- **Done 2026-12-03:** B18, settlement run and batch history: `GET settlement/runs`, `GET settlement/runs/stuck` and `GET settlement/runs/:runId/batches`, SUPER_ADMIN and ADMIN only, and an optional `batchId` on `GET settlement/settled`. Run against a real Postgres (PGlite, every migration), with `apps/settlement`'s real runner, sweeper and settlement writing the rows, 15 of 15 checks. The shapes are a proposal until the frontend builds a screen. Committed in `057e921`, with its docs in `7adfb03`.
+- **Built 2026-12-03, held for review:** B14, item 10 of the Suggested order. A `'*'` run now skips the methods its merchant has a policy of their own for, so a method's own policy always wins (D34). It changes what the settlement engine claims, so it sits on its own branch, `b14-review`, and is not in `dev` or `main` until the backend dev reviews it. Run against a real Postgres (PGlite, every migration) with the real runner and engine, 9 of 9 checks, including the engine as it was paying QRIS two days early on the same data.
 - **Committed and pushed:** B1–B3 in `9201475`, B4–B7 in `ca09b82`.
 - **Re-checked after the push (2026-11-30), backend `19af703` against frontend `9d15eaf`:**
   - every frontend call was matched again, with the same result as the Summary below;
@@ -39,7 +40,7 @@
 - **Verified live, 2026-11-30:** B4–B7 ran against a real database (a throwaway copy built from every migration and the dev seeds). 61 of 61 checks passed, including two approvals at the same instant, and 30 existing routes still answer. The full list is in `dashboard-migration.md`'s 2026-11-30 (second change) block.
 - **Deferred:** B13, file upload, as decided on 2026-11-30.
 - **Not compared yet:** the frontend's three commits after `9d15eaf` (`59fbea8`, `27435c2`, `c570928`). By their messages they answer its To do #1–#3: the D21 withdrawal body, the top-up `nominal` as a string, and PENDING-only top-up buttons. The next comparison checks them.
-- **Remaining:** 14 of the 31 tasks are open.
+- **Remaining:** 14 of the 31 tasks are open, B14 among them until it is reviewed and merged.
 
 Each finished task has a ✅ block under its heading with what was built and where it differs from the plan.
 
@@ -101,6 +102,8 @@ The full call-by-call matrix is in [Appendix A](#appendix-a--every-frontend-call
 
 **Done 2026-12-03, settlement run and batch history (B18):** an admin can see every settlement run, its batches and their purchases, and a stuck view flags the runs that need a person. It catches the retry cycle of finding 10h, which the documented checks missed for days.
 
+**Built 2026-12-03, held for review (B14):** a merchant's default `'*'` policy no longer settles a method that has its own policy, so a QRIS delay can't be overtaken by an `INSTANT` default. It waits on branch `b14-review` for the backend dev.
+
 The biggest gaps left, in order:
 
 1. **A stuck payout can be resolved by hand, but not checked with its provider (B10 item 1, P1).** The admin asks the provider outside the system, then resolves. Refresh Status, for purchases and payouts, still answers 422: it waits on how the dashboard reaches the provider calls (Open decisions, question 1).
@@ -125,7 +128,7 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 | B11 | `POST user/change-password` and `PATCH user/profile` (D36) | P1 | Missing route | ✅ Done 2026-12-01 |
 | B12 | Manual balance adjustment (D22, Step 12) | P1 | Missing feature | ✅ Done 2026-12-02 |
 | B13 | File upload and storage for merchant documents and top-up receipts | P1 | Missing feature | ⏸ Deferred (future release) |
-| B14 | Settlement: honour a method's own policy under a non-`FOLLOW_UPSTREAM` `'*'` (D34) | P1 | Settlement correctness | Open |
+| B14 | Settlement: honour a method's own policy under a non-`FOLLOW_UPSTREAM` `'*'` (D34) | P1 | Settlement correctness | Built 2026-12-03, held for review on branch `b14-review` |
 | B15 | Settlement: resolve a provider per run before a second QRIS provider goes live | P1 | Settlement correctness | Open |
 | B16 | Finish SBI and NOBU before they can be activated | P1 | New providers | Open |
 | B17 | Split `GET permissions` into management and "mine" (D8) | P2 | Contract | ✅ Done 2026-12-03 (`/me` built; `GET permissions` turns admin-only after the frontend switches) |
@@ -658,6 +661,31 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 
 ### B14. Settlement: honour a method's own policy under a non-`FOLLOW_UPSTREAM` `'*'` policy (D34)
 
+> **🔍 Built 2026-12-03, held for the backend dev's review.** It changes what the settlement engine claims, so it sits on branch `b14-review`; `dev` and `main` don't have it until it is reviewed and merged.
+>
+> - **The option:** the smaller one. A `'*'` run skips the methods its merchant has a policy of their own for. Fanning every mode out per method was not built.
+> - **What was built**, in `apps/settlement/src/settlement/settlement.service.ts`:
+>   - `methodsWithOwnPolicy()`: for a `'*'` run only, the merchant's method policies in force at the run's `now`, by the same test `resolveCutoff` uses;
+>   - one line in `claimBatch()`'s SQL, `p."paymentMethodName" <> ALL($skipped)`. For any other run the list is empty, which changes nothing;
+>   - the run summary log names `skippedMethods`.
+> - **Edges:**
+>   - **Counted only while in force:** a method policy that hasn't started, has ended or is retired doesn't count, so the `'*'` run settles that method until the method's terms apply.
+>   - **A skipped method waits for its own runs.** If those never come (`FOLLOW_UPSTREAM` with no window, say), its purchases wait and show in the "money waiting that should have moved" query.
+>   - **Unchanged:** method runs, and `'*'` `FOLLOW_UPSTREAM`, which never makes a `'*'` run.
+> - **Also on the branch:**
+>   - `docs/batch/settlement-explained.md` and `settlement-policy-explained.md`, where they described the old claim;
+>   - a doc comment in the dashboard's run DTO;
+>   - `resolveCutoff`'s ordering comment, which explained the sort wrongly.
+> - **Tests:** `settlement.service.spec.ts`, new, 6 tests; the engine as it was fails 5. Live against PGlite, 9 of 9, with `apps/settlement`'s real runner and engine:
+>   - D34's shape: the `'*'` `INSTANT` run left QRIS to its T+2 policy, whose run settled only the ripe purchase;
+>   - upcoming, ended and retired method policies, another merchant's policy, and two method policies all behaved as above;
+>   - the engine as it was settled the young QRIS purchase two days early on the same shape;
+>   - the ledger and batch totals still add up.
+> - **Still to do:**
+>   1. the backend dev reviews it (Open decisions question 3);
+>   2. merge `b14-review` into `dev`;
+>   3. once it reaches `main`, tell the frontend to remove `detectOvertakeRisk()` and the banner, and mark D34 settled.
+
 - **Why:** a `'*'` policy in `INSTANT`, `FIXED_DELAY` or `SCHEDULED` gets one run whose claim has no method filter. It settles payments on methods that have their own, later-releasing policy (build-order 10b). Example: a `'*'` INSTANT merchant with a QRIS delay is paid for QRIS within ten minutes.
 - **Today:** latent; no merchant with that shape has purchases. The frontend warns on the settlement tab (`d35773d`).
 - **Build:** either:
@@ -938,9 +966,9 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 7. ✅ **Small routes and guards — done 2026-12-03.** B26's fan-out covers purchase methods only, B25 refuses retiring a provider with windows in force or upcoming, and B24's `GET super-admin/provider-names` and B17's `GET permissions/me` exist. `GET permissions` turns admin-only once the frontend has switched to `/me`.
 8. ✅ **B30's items with no decision in them — done 2026-12-03,** with B9's two notes. The fee cache is dropped after the commit, Nobu's token is read under one key, the interval route is gone, and the seed, comments and docs say what the code does. The rest of B30 waits on Open decisions.
 9. ✅ **B18 — done 2026-12-03.** `GET settlement/runs`, `/runs/stuck` and `/runs/:runId/batches`, and `batchId` on `GET settlement/settled`. The stuck view flags failed, retried, lease-expired and overdue runs. The shapes are a proposal until the frontend builds a screen.
-10. **B14, built for review.** Latent today. Of its two options, build the smaller one: a `'*'` run skips methods that have their own in-force policy. It changes what the settlement engine claims, so hold it for the backend dev's review before it reaches `main`.
+10. 🔍 **B14 — built 2026-12-03, held for review on branch `b14-review`.** A `'*'` run skips the methods with a policy of their own. It reaches `dev` and `main` only after the backend dev's review (Open decisions question 3).
 
-**Everything else waits for an answer.** The questions are in [Open decisions](#open-decisions), below.
+**All ten items are done, or built and waiting for review (B14).** Everything else waits for an answer. The questions are in [Open decisions](#open-decisions), below.
 
 **Any time, no code:** compare the frontend's commits after `9d15eaf` against the backend (see Progress).
 
@@ -950,7 +978,7 @@ Each time a task lands, record it in `dashboard-migration.md` (§2 row status, a
 
 ## Open decisions
 
-**As of 2026-12-03.** Every open task appears either in the Suggested order (item 10) or here. B30 is split item by item.
+**As of 2026-12-03.** Every open task appears here. B14 is built and waits only for its review (question 3). B30 is split item by item.
 
 Part 1 is the questions to answer; part 2 is what is being built without an answer, in case anything there should change first.
 
@@ -960,7 +988,7 @@ Part 1 is the questions to answer; part 2 is what is being built without an answ
 |---|---|---|---|
 | 1 | B10 item 1 and refresh-status, B31 | Backend dev | How does the dashboard reach the provider calls in `apps/transaction`? §1 rules out inter-service calls. The ways named so far: an internal endpoint or queue in `apps/transaction`; the provider clients moved into a library; or a request row that `apps/transaction` picks up itself. One answer unblocks all three |
 | 2 | B31 | Backend dev | Which provider pays a withdrawal approved by `API`? The fee was charged at create from the merchant's routed provider, so paying through another changes the real cost |
-| 3 | B14 | Backend dev | Confirm the fix: a `'*'` run skips methods with their own in-force policy (being built as item 10, held for review). Or fan every mode out per method, as `FOLLOW_UPSTREAM` does? |
+| 3 | B14 | Backend dev | Review the fix on branch `b14-review` (built 2026-12-03): a `'*'` run skips methods with their own in-force policy. Merge it, or fan every mode out per method instead, as `FOLLOW_UPSTREAM` does? The diff is one method and one SQL line in `settlement.service.ts`, with its spec |
 | 4 | Provider callbacks (B9 note) | Backend dev | Since `503a602`, the webhook services trust the callback body, and the IP allowlists are the only gate. Is that the intended design, or should the status re-read come back? Since item 8 (2026-12-03) their comments say what the code does now |
 | 5 | B16 | Backend dev | Until SBI and NOBU are finished, should `POST super-admin/provider` refuse to activate them? Today only the frontend's "not integrated yet" caution stops an admin routing merchants to a provider that can't carry the money. Since B24 the backend reports both as `integrated: false`, so a refusal would be one check against `PROVIDERS_NOT_YET_INTEGRATED` |
 | 6 | B16 | The providers, through the backend dev | SBI: base URL, a live capture to check the signature, callback IPs, the `RC:31` reversal path. NOBU: its payin API |
@@ -992,7 +1020,7 @@ Part 1 is the questions to answer; part 2 is what is being built without an answ
 |---|---|---|
 | B12 (built 2026-12-02) | Refuse an adjustment that takes a bucket below zero, or that releases what a PENDING payout or withdrawal still holds in RESERVED. A move between buckets is two legs in one request. A second identical adjustment within a minute is a 409. MERCHANT, AGENT and INTERNAL holders, deleted ones included; any bucket, PENDING included; SUPER_ADMIN and ADMIN only; a reason is mandatory, evidence optional | `apps/dashboard` |
 | B10, items 2 and 3 (built 2026-12-02) | Resolve a payout to SUCCESS or FAILED with a mandatory reason, only while it is PENDING and only with a reservation; no minimum age. The reason goes into `metadata.manualResolution`, since `TransactionAudit` has no column for it. The merchant is notified automatically, as the callback does. The payout movement builders moved to `libs/balance`; the payout callback's update is conditional on PENDING, and a callback contradicting a recorded final status is logged as a warning | `apps/dashboard`, `libs/balance`, `apps/transaction` |
-| B14 | The smaller option, held for review (question 3) | `apps/settlement` |
+| B14 (built 2026-12-03, branch `b14-review`) | The smaller option: a `'*'` run skips the merchant's methods with a policy in force at the run. Held for review (question 3) | `apps/settlement` |
 | B26 (built 2026-12-03) | The `'*'` `FOLLOW_UPSTREAM` fan-out covers purchase methods only, from a hand list in `@app/microservice` (`PURCHASE_PAYMENT_METHOD_NAMES`), since settlement can't read `config.PaymentMethod` | `apps/settlement`, `libs/microservice` |
 | B25 (built 2026-12-03) | Retiring a provider is refused while it has in-force or upcoming windows, in the same 422 as the base-fee refusal. An already-retired provider with a live window is told to re-activate, close and retire again | `apps/dashboard` |
 | B24 (built 2026-12-03) | A route, `GET super-admin/provider-names`, rather than a `common/div` value. `INTERNAL` left out; `configured`, `active` and `integrated` per name; the not-integrated list next to the enum in `@app/microservice` | `apps/dashboard`, `libs/microservice` |

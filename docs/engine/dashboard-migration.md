@@ -6,6 +6,64 @@ Source of truth for "what to migrate" is the frontend's own API client layer at 
 
 ---
 
+## Update — 2026-12-03 backend (fourth change): a `'*'` run leaves a method's own policy alone (B14, held for review)
+
+This is item 10 of the Suggested order in [new-task-backend.md](new-task-backend.md), and the backend half of D34. **It is built but held for the backend dev's review:** it changes what the settlement engine claims, so it sits on its own branch, `b14-review`. `dev` and `main` don't have it until it is reviewed and merged.
+
+**Nothing changes for the frontend yet.** Keep the overtake warning on the settlement tab (`detectOvertakeRisk()` and the banner, `d35773d`) until this reaches `main`. Remove it then.
+
+**What was wrong (D34):**
+- A `'*'` policy in `INSTANT`, `FIXED_DELAY` or `SCHEDULED` gets one run with `paymentMethodName = '*'`, and its claim took ripe purchases on every method.
+- A method with its own policy still got its own runs, so whichever run reached a purchase first settled it, on that run's terms.
+- So a `'*'` `INSTANT` merchant with a `QRIS` T+2 delay was paid for QRIS within ten minutes. Latent: no merchant with that shape has purchases yet.
+
+**What changed:** before claiming, a `'*'` run looks up the methods its merchant has a policy of their own for, in force at the run's `now`, and its claim skips them. Those methods are settled by their own policy's runs, on their own terms. This is the smaller of B14's two options; the other was fanning every `'*'` mode out per method, as `FOLLOW_UPSTREAM` already is.
+- **Unchanged:** a method run, which already resolved its most specific policy; and a `'*'` `FOLLOW_UPSTREAM` policy, which never produces a `'*'` run.
+- **Counted only while in force:** a method policy that hasn't started, has ended, or is retired doesn't count. The `'*'` run keeps settling that method until the method's terms apply, and again after they stop.
+- **A skipped method waits for its own runs.** If those never come (say, `FOLLOW_UPSTREAM` with no window), its purchases wait too, and show in the "money waiting that should have moved" query. That is the method's own terms winning, not a new failure.
+- **The run summary log** names the skipped methods (`skippedMethods`).
+
+All three rows of D34's table now come out right:
+
+| Policies | Before | Now |
+|---|---|---|
+| `'*'` `FOLLOW_UPSTREAM` + a `QRIS` row | Correct | Correct, unchanged |
+| `'*'` `INSTANT` + `QRIS` `FIXED_DELAY` T+2 | QRIS paid within ten minutes | QRIS paid on T+2 |
+| `'*'` `FIXED_DELAY` + `QRIS` `SCHEDULED` | Correct only by ordering | Correct by rule |
+
+**Where:** `apps/settlement/src/settlement/settlement.service.ts`: `methodsWithOwnPolicy()`, and one line in `claimBatch()`'s SQL (`p."paymentMethodName" <> ALL($skipped)`). Also on the branch:
+- **two docs that described the old claim:** `docs/batch/settlement-explained.md` (the worked claim) and `docs/batch/settlement-policy-explained.md` (§9 and the fan-out note);
+- **a doc comment in the dashboard's run DTO:** a `'*'` run now covers every method without a policy of its own.
+
+**Tests:**
+- `apps/settlement/src/settlement/settlement.service.spec.ts`, new, 6 tests. They cover:
+  - the skipped list and the claim clause;
+  - the in-force query at the run's own `now`;
+  - nothing skipped without a method policy, and none on a method run;
+  - no lookup without a policy;
+  - the log.
+
+  The engine as it was fails 5 of them.
+- All 901 tests in dashboard, libs, transaction, settlement and config pass, and `tsc` and ESLint are as before.
+- **A live run against real Postgres, 9 of 9 checks.** Docker still wasn't running, so the run used PGlite with all 27 migrations. `apps/settlement`'s real runner and settlement engine settled seven merchants, and checked:
+  - **D34's shape** (`'*'` `INSTANT` + `QRIS` T+2): the `'*'` run settled VIRTUALACCOUNT and DIRECTEWALLET and left both QRIS purchases. Its summary named QRIS as skipped. The QRIS run then settled the 3-day-old purchase and not the 1-hour-old one, which left 9,900.00 in PENDING;
+  - a QRIS policy that is upcoming, ended or retired doesn't count;
+  - neither does another merchant's;
+  - two method policies are both skipped;
+  - **baseline:** the engine before this change, on the same shape, settled the 1-hour-old QRIS purchase two days early;
+  - every run ended `DONE`, every balance snapshot equals its entries, and every batch matches its purchases.
+
+**For the review:**
+- the diff is `settlement.service.ts` (one method and one SQL line), its spec, and the doc lines above;
+- the question is Open decisions question 3 in `new-task-backend.md`: this option, or fanning every mode out per method;
+- **once merged:** tell the frontend to remove the warning, and mark D34 settled.
+
+**Also updated with this block:**
+- in this doc: D34 and its index row;
+- in `new-task-backend.md`: the header, Progress, Summary, B14, the Suggested order and Open decisions.
+
+---
+
 ## Update — 2026-12-03 backend (third change): settlement run and batch history (B18)
 
 This is item 9 of the Suggested order in [new-task-backend.md](new-task-backend.md). `apps/settlement` writes a `SettlementRun` for each merchant at each boundary of its policy, and a `SettlementBatch` for every 100 purchases it settles. Until now no route showed either, so the only way to see what the engine did, or that it was stuck, was SQL.
@@ -1950,7 +2008,7 @@ Thirty-six entries (D1–D36), each a real defect or ambiguity found while readi
 - **D30** was fixed in `b77c1af`.
 - **D31**, found 2026-11-11 in the handlers that D30's fix rewrote, was fixed the same day (`bd0c56f`). Its side question, whether shareholders can be cleared to none, is still open for the backend; see the end of D31.
 - **D33**, found 2026-11-16, was fixed the same day. Its two side questions (merchant read access, removing a mistaken policy row) are still open for the backend/product; see the end of D33.
-- **D34**, found 2026-11-19 from build-order finding 10b. The frontend half, three small fixes on the settlement-policy tab, was done the same day (`d35773d`) and checked on 2026-11-20. The backend half, the wildcard claim, is still open.
+- **D34**, found 2026-11-19 from build-order finding 10b. The frontend half, three small fixes on the settlement-policy tab, was done the same day (`d35773d`) and checked on 2026-11-20. The backend half, the wildcard claim, is built and held for review on branch `b14-review` (B14, 2026-12-03).
 - **D35**, found 2026-11-20 in the Super Admin screens (`e8fc4da`). Its three go-live gaps were fixed the same day (`1b0b039`, `4b60f52`), and the two 2026-11-23 follow-ups were fixed in `72b523f` and `f91ce2c`. Two small frontend items keep it open (2026-11-29):
   - the provider list is missing `SBI` and `NOBU`;
   - the overlap banner still counts overlaps that have already ended.
@@ -1964,12 +2022,12 @@ Thirty-six entries (D1–D36), each a real defect or ambiguity found while readi
 
 | # | What | Who acts | Why it matters |
 |---|---|---|---|
-| **D34** | Settlement doesn't honour a method's own policy while the merchant's `'*'` policy is `INSTANT`/`FIXED_DELAY`/`SCHEDULED` (build-order 10b), and it settles purchase methods only | **You:** fix the wildcard claim, either by skipping methods with their own policy or by fanning every mode out per method, and decide whether the policy POST should refuse non-purchase methods. **Frontend:** done (`d35773d`) — the tab warns, offers purchase methods only, and the `INSTANT` hint is fixed; remove the warning once your fix lands | A `'*'` `INSTANT` merchant with a `QRIS` delay is paid for QRIS within ten minutes: the early payout the design exists to prevent. Latent, because no merchant with that shape has purchases yet |
+| **D34** | Settlement doesn't honour a method's own policy while the merchant's `'*'` policy is `INSTANT`/`FIXED_DELAY`/`SCHEDULED` (build-order 10b), and it settles purchase methods only | **You:** review the wildcard-claim fix on branch `b14-review` (B14, built 2026-12-03: a `'*'` run skips methods with their own policy), and decide whether the policy POST should refuse non-purchase methods (B27). **Frontend:** done (`d35773d`) — the tab warns, offers purchase methods only, and the `INSTANT` hint is fixed; remove the warning once B14 reaches `main` | A `'*'` `INSTANT` merchant with a `QRIS` delay is paid for QRIS within ten minutes: the early payout the design exists to prevent. Latent, because no merchant with that shape has purchases yet |
 | **D35** | The Super Admin screens can bring a partner live in production since `1b0b039`/`4b60f52`, and the retire-order and future-dated-overlap follow-ups are fixed (`72b523f`, `f91ce2c`). Two small items remain (2026-11-29): the provider list lacks `SBI`/`NOBU`, and the overlap banner counts overlaps that have already ended | **Frontend.** Add both names to `ACTIVATABLE_PROVIDER_NAMES`, marked as not yet integrated; drop overlaps whose end has passed. **You, optional:** both built 2026-12-03, `GET super-admin/provider-names` (B24) and the retire refusal (B25) | Neither new provider can be activated from the screen. After a clash is fixed by closing one window, the banner keeps saying the method can't settle |
 | **D10** | ~~`prisma migrate` unusable repo-wide~~ — **fixed**; one item remains | **You** | Decide how to baseline: the dev DB has tables (from `db push`) but no migration history |
 | **D8** | `GET permissions` serves two opposite needs from one URL. `GET permissions/me` is built (B17, 2026-12-03) | **Frontend:** point `getPermissionByAuthInfo()` at `/me`. **You, after that:** make `GET permissions` admin-only | Every signed-in user gets the full admin menu client-side. UI-only, not a data breach |
 
-> **D17, D18, D19, D23, D24, and D15 are settled.** D22 is settled too (2026-12-02): its read side and admin profit view were done earlier, and manual adjustment is built (B12). D21 is settled (2026-11-30): withdrawal writes are built, with `API` approval left to B31. D32 and its frontend half D33 are both settled. D34's frontend half is done; its backend half is open. D25 is settled (2026-11-20). D35's go-live gaps and both 2026-11-23 follow-ups are fixed; two small frontend items keep it open (2026-11-29). D3 and D29 are settled (2026-11-30). D36 is settled (2026-12-01): both self-service routes are built (B11).
+> **D17, D18, D19, D23, D24, and D15 are settled.** D22 is settled too (2026-12-02): its read side and admin profit view were done earlier, and manual adjustment is built (B12). D21 is settled (2026-11-30): withdrawal writes are built, with `API` approval left to B31. D32 and its frontend half D33 are both settled. D34's frontend half is done; its backend half is built and held for review (B14, 2026-12-03). D25 is settled (2026-11-20). D35's go-live gaps and both 2026-11-23 follow-ups are fixed; two small frontend items keep it open (2026-11-29). D3 and D29 are settled (2026-11-30). D36 is settled (2026-12-01): both self-service routes are built (B11).
 
 ### Settled — no action needed
 
@@ -3766,7 +3824,9 @@ The gaps, all in `src/api/merchant-settlement-policy.api.ts`, `.type.ts`, the ta
 
 ---
 
-### D34 — settlement doesn't honour a method's own policy under a non-`FOLLOW_UPSTREAM` `'*'` policy, and the policy tab offers methods settlement never claims → **open: backend fix; the frontend fixes are done (`d35773d`, 2026-11-19)**
+### D34 — settlement doesn't honour a method's own policy under a non-`FOLLOW_UPSTREAM` `'*'` policy, and the policy tab offers methods settlement never claims → **backend fix built 2026-12-03, held for review on branch `b14-review` (B14); the frontend fixes are done (`d35773d`, 2026-11-19)**
+
+> **2026-12-03 (B14):** a `'*'` run now skips the methods its merchant has a policy of their own for, in force at the run, so a method's own policy always wins. It is the first fix option below. It sits on branch `b14-review` until the backend dev reviews it; see the 2026-12-03 (fourth change) block. **Frontend:** keep the overtake warning until this reaches `main`, then remove it.
 
 Found 2026-11-19, from build-order finding 10b (`9ea132f`), and confirmed in `apps/settlement`. The dashboard API is unchanged. What changes is what a policy row *means*.
 
@@ -3814,7 +3874,7 @@ It is latent: the only UAT merchant with both shapes (merchant 28) has no purcha
 
 **Fix — backend (your call):**
 
-- Make a `'*'` run skip methods that have their own policy in force, or fan every `'*'` mode out per method as `FOLLOW_UPSTREAM` already is.
+- Make a `'*'` run skip methods that have their own policy in force, or fan every `'*'` mode out per method as `FOLLOW_UPSTREAM` already is. **Built 2026-12-03 (B14), the first option, held for review on branch `b14-review`.**
 - Restrict the fan-out to purchase methods. This is 10b's narrow fix, and it also silences the `TRANSFERBANK` error on every tick. ✅ **Done 2026-12-03 (B26):** `runsFor()` fans a `'*'` `FOLLOW_UPSTREAM` policy out over `PURCHASE_PAYMENT_METHOD_NAMES` only. The first item, the wildcard claim itself, is still open (B14).
 - **Question:** should `POST merchant/:merchantId/settlement-policy` refuse a non-purchase `paymentMethodName`? The base-fee POST already checks transaction types.
 
