@@ -6,7 +6,7 @@
 - **Done 2026-11-30:** B1–B7, checked against frontend `9d15eaf`. B7 is done for `MANUAL` approval; `API` approval became a task of its own, B31.
 - **Done 2026-12-01:** B11, change password and edit profile. Checked against the frontend's My Profile form and mock at `c570928`. Committed in `9426851`, with its docs in `687855f`.
 - **Done 2026-12-01:** B8 and B9, the stubbed admin actions:
-  - Settle and both resend-callbacks are removed;
+  - Settle and both resend-callbacks are removed *(a mistake, corrected on 2026-12-03: both are restored and built, see below)*;
   - notify-merchant is built for purchases and disbursements;
   - refresh-status answers 422 until B10 builds it.
 
@@ -49,6 +49,12 @@
     - new screens N1–N3 for B12, B10 and B18.
   - **D35 is settled:** its last two frontend items were fixed before 2026-11-30 and checked now.
   - **B14 is on `dev`, not on the `b14-review` branch the earlier docs named.** It reaches `main` with the next `dev` → `main` merge, which also carries B1–B18, so it is reviewed before that merge.
+- **Done 2026-12-03, correcting 2026-12-01:** B8 and B9's removed actions are restored and built, since the frontend wants them:
+  - **Settle** (`POST settlement/settle`): "settle the selected rows' merchants now, under their policies". It queues a settlement run, due now, for each merchant and payment method with a selected row due under its policy, and answers each row with its outcome. `apps/settlement` settles the run within about 2 minutes.
+  - **Resend Callback** (`POST transactions/purchase/resend-callback` and `…/disbursement/resend-callback`): re-applies the provider's last logged callback to a PENDING purchase or payout, exactly as the live callback would, for MotionPay QRIS, Transfer and Biller, Jatelindo and SBI.
+  - **Shared so the replay is the live path:** `calculatePurchaseFee` and `purchaseFeeDetailRows` in `libs/microservice`, `buildPayinCaptured` in `libs/balance`, and the five providers' callback mappers as pure functions in `apps/transaction`.
+
+  Run against a real Postgres (PGlite, every migration), with `apps/settlement`'s real runner, `apps/config`'s real fee service and `apps/transaction`'s real webhook services and translators, 32 of 32 checks. The full write-up is `dashboard-migration.md`'s 2026-12-03 (fifth change) block.
 - **Remaining:** 14 of the 31 tasks are open, B14 among them until it is reviewed and merged.
 
 Each finished task has a ✅ block under its heading with what was built and where it differs from the plan.
@@ -74,9 +80,9 @@ The full call-by-call matrix is in [Appendix A](#appendix-a--every-frontend-call
 | | Count | What it means |
 |---|---|---|
 | Frontend calls to the backend | 66 | The whole surface, from `src/api/*.ts` |
-| ✅ Route exists and works | 57 | Shape checked in earlier passes (`dashboard-migration.md` §2); 6 of them since 2026-11-30 (B4–B7), and 4 since 2026-12-01 (B11, and B9's two notify-merchants) |
+| ✅ Route exists and works | 60 | Shape checked in earlier passes (`dashboard-migration.md` §2); 6 of them since 2026-11-30 (B4–B7), 4 since 2026-12-01 (B11, and B9's two notify-merchants), and 3 since 2026-12-03 (B8's settle and B9's two resend-callbacks) |
 | 🟡 Route exists but is not built | 2 | `refresh-status` on purchases and disbursements: 422 `NOT_IMPLEMENTED` until B10 |
-| ❌ No route at all | 7 | 404 today. Four are reconciliation, out of dashboard scope per D5. Three were removed on 2026-12-01: B8's settle and B9's two resend-callbacks, whose buttons the frontend removes |
+| ❌ No route at all | 4 | 404 today, all reconciliation, out of dashboard scope per D5. B8's settle and B9's two resend-callbacks were removed on 2026-12-01 and restored, built, on 2026-12-03 |
 | Backend route nothing calls | 9 | B12's and B10's two routes each, and B18's three, until the frontend builds their screens; and B24's `GET super-admin/provider-names` and B17's `GET permissions/me`, until the frontend switches to them. The leftover `GET merchant/:merchantId/interval` was removed in B30 |
 
 **Done 2026-11-30, the three P0s:**
@@ -94,7 +100,7 @@ The full call-by-call matrix is in [Appendix A](#appendix-a--every-frontend-call
 
 **Done 2026-12-01, the stubbed admin actions (B8, B9):** no route answers success while doing nothing any more.
 - **Notify merchant** re-sends the notification a purchase or payout settled with, and says whether the merchant's endpoint took it.
-- **Settle** and **Resend Callback** are removed, together with their buttons.
+- **Settle** and **Resend Callback** were removed. That was a mistake, corrected on 2026-12-03, below.
 - **Refresh Status** answers 422 until B10 builds the provider status inquiry it needs.
 
 **Done 2026-12-02, manual balance adjustment (B12):** an admin corrects any holder's balance, bucket by bucket, with a mandatory reason, and reads the history. No bucket goes below zero, and a reservation a PENDING payout or withdrawal still holds can't be released this way.
@@ -112,6 +118,10 @@ The full call-by-call matrix is in [Appendix A](#appendix-a--every-frontend-call
 **Done 2026-12-03, settlement run and batch history (B18):** an admin can see every settlement run, its batches and their purchases, and a stuck view flags the runs that need a person. It catches the retry cycle of finding 10h, which the documented checks missed for days.
 
 **Built 2026-12-03, held for review (B14):** a merchant's default `'*'` policy no longer settles a method that has its own policy, so a QRIS delay can't be overtaken by an `INSTANT` default. It is on `dev` (`636a870`) and waits for the backend dev's review before `dev` is merged to `main`.
+
+**Done 2026-12-03, Settle and Resend Callback (B8, B9, restored and built):**
+- **Settle** settles the selected rows' merchants now, under their own policies. It queues a run for each merchant and method with a row that is due, and says for every row whether it will settle, when its policy releases it, or why settlement can't take it. The policy still decides: nothing is settled early.
+- **Resend Callback** re-applies a provider's final callback that was logged but never applied, to a purchase or payout still PENDING, moving the same money as the live callback. It can't land twice, against a late live callback or a second click.
 
 The biggest gaps left, in order:
 
@@ -131,8 +141,8 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 | B5 | `POST transactions/topup/approve` and `/reject` | P1 | Missing route | ✅ Done 2026-11-30 |
 | B6 | `POST transactions/withdraw` (create), and settle D21's contract | P1 | Missing route | ✅ Done 2026-11-30 |
 | B7 | `POST transactions/withdraw/approve` and `/reject` (stubs) | P1 | Stub | ✅ Done 2026-11-30 (`MANUAL`; `API` is B31) |
-| B8 | `POST settlement/settle` (stub): decide, then remove or wire to the engine | P1 | Stub | ✅ Done 2026-12-01 (removed) |
-| B9 | Purchase/disbursement resend-callback, refresh-status, notify-merchant (stubs) | P1 | Stub | ✅ Done 2026-12-01 (notify-merchant built, resend-callback removed; refresh-status moves to B10) |
+| B8 | `POST settlement/settle` (stub): decide, then remove or wire to the engine | P1 | Stub | ✅ Done 2026-12-03 (wired to the engine: queues runs under each merchant's policy; removed by mistake on 2026-12-01) |
+| B9 | Purchase/disbursement resend-callback, refresh-status, notify-merchant (stubs) | P1 | Stub | ✅ Done 2026-12-03 (notify-merchant built 2026-12-01; resend-callback, removed by mistake on 2026-12-01, built 2026-12-03; refresh-status moves to B10) |
 | B10 | Resolve payouts that stay PENDING (status inquiry or manual resolve), and B9's refresh-status | P1 | Missing feature | Partly done 2026-12-02: manual resolve and stuck list built; the status inquiry and refresh-status wait for a decision |
 | B11 | `POST user/change-password` and `PATCH user/profile` (D36) | P1 | Missing route | ✅ Done 2026-12-01 |
 | B12 | Manual balance adjustment (D22, Step 12) | P1 | Missing feature | ✅ Done 2026-12-02 |
@@ -238,7 +248,7 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 | `balance/aggregate/internal`, `/merchant`, `/agent` | SUPER_ADMIN, ADMIN (`BALANCE_AGGREGATE_ROLES`) |
 | `balance/adjustment`, POST and GET (B12) | SUPER_ADMIN, ADMIN (`BALANCE_ADJUSTMENT_ROLES`, named apart so widening the readers of totals never widens who may change them) |
 | `transactions/*` list routes | all four, scoped (`DASHBOARD_ROLES`) |
-| `transactions/*/refresh-status`, `/notify-merchant`, `transactions/disbursement/resolve` and `/stuck` (B10), `transactions/topup/approve`, `/reject`, `transactions/withdraw/approve`, `/reject`, `settlement/*`, including `runs`, `runs/stuck` and `runs/:runId/batches` (B18) (`resend-callback` and `settlement/settle` removed in B8–B9) | SUPER_ADMIN, ADMIN (`TRANSACTION_OPERATOR_ROLES`). Top-up approve and reject since B5 |
+| `transactions/*/refresh-status`, `/notify-merchant`, `/resend-callback` (B9), `transactions/disbursement/resolve` and `/stuck` (B10), `transactions/topup/approve`, `/reject`, `transactions/withdraw/approve`, `/reject`, `settlement/*`, including `settle` (B8) and `runs`, `runs/stuck` and `runs/:runId/batches` (B18) | SUPER_ADMIN, ADMIN (`TRANSACTION_OPERATOR_ROLES`). Top-up approve and reject since B5. `resend-callback` and `settle` were removed on 2026-12-01 and restored on 2026-12-03 |
 | `transactions/topup` (create, B4) | MERCHANT (`TOPUP_REQUESTER_ROLES`), holder from the token. Decided with B4: no agent top-ups, and no admin creating one on a merchant's behalf |
 | `transactions/withdraw` (create, B6) | MERCHANT, AGENT (`WITHDRAW_REQUESTER_ROLES`), holder from the token. No admin creating one on someone's behalf |
 | `common/div`, `permissions`, `permissions/:id`, `permissions/me` (B17), `user/profile` (GET, and PATCH since B11), `user/change-password` (B11) | all four (`DASHBOARD_ROLES`; keeps machine principals out). See B17 for `permissions` |
@@ -422,7 +432,22 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 
 ### B8. `POST settlement/settle` (stub): decide, then remove or wire to the engine
 
-> **✅ Done 2026-12-01: removed (option a).**
+> **✅ Done 2026-12-03: built (option b), as "settle the selected rows' merchants now, under their policies".** It corrects 2026-12-01's removal, below, which the frontend was never asked about: it wants the action.
+>
+> - **What was built:** `SettlementService.settle` and `POST settlement/settle` (`modules/settlement/settlement.controller.ts:121`), with `SettleUnsettledDto` and its result DTOs in `modules/settlement/dto/settle-unsettled.dto.ts`.
+> - **The body is the frontend's:** `{ ids: string[] }`, the rows' `id`, strings or numbers, 1 to 500.
+> - **What it does:**
+>   1. it groups the selected purchases by merchant and payment method;
+>   2. for each group, it works out what the engine will do now, with the engine's own lookups (`resolveCutoff`'s policy query, `resolveWindow`'s window rule) and functions (`settlementCutoff`, `settlementReleaseAt` from `apps/settlement/src/policy`);
+>   3. for each group with a due row, it adds a `SettlementRun` due now, with `createdBy` the admin, unless a PENDING run for that merchant and method is already waiting;
+>   4. `apps/settlement`'s runner claims it within about 2 minutes and settles it like any run, PENDING → AVAILABLE in the same transaction.
+> - **It moves no money itself, and the policy still decides.** Each row comes back as `DUE`, `NOT_DUE_YET` (with `releaseAt`), `ALREADY_SETTLED`, `NOT_SETTLEABLE` (with the reason) or `NOT_FOUND`, together with the runs, and a message written to be shown as a toast. `statusCode` is 201 when a run was queued and 200 when none was.
+> - **A run settles everything due for its merchant and method,** not only the selected rows, because that is the engine's unit. The frontend's confirm should say so.
+> - **What 2026-12-01's reasons still say:** a hand-started run changes nothing for a row that isn't due. True, which is why Settle says `NOT_DUE_YET` and when instead of pretending. It helps a row that was due at an earlier boundary and missed that run, for example because its fee breakdown or policy was fixed after it, or the run failed. Without it, such a row waits for the next boundary, a day away on a daily policy.
+> - **Rules:** a RUNNING run doesn't count as waiting, since it took its cutoff when it started. The run is per method, so the method's own policy applies before the merchant's `'*'`, which agrees with B14.
+> - **Tests:** `settle.spec.ts`, 22 tests, and the live run in `dashboard-migration.md`'s 2026-12-03 (fifth change) block, where the real runner settled exactly the `DUE` rows.
+>
+> **2026-12-01, superseded: removed (option a).** Kept as the history of the decision.
 >
 > - **What changed:**
 >   - `POST settlement/settle` is gone, together with `SettleUnsettledDto` and the service method.
@@ -458,12 +483,37 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 - **Ids:** same Int-versus-string question as B7.
 - **Done when:** each action has a real effect and an audit trail, or is removed together with its button.
 
-> **✅ Done 2026-12-01, except refresh-status, which moves to B10.**
+> **✅ Done 2026-12-03: resend-callback is built, for purchases and payouts, for every provider whose callback the system reads.** It corrects 2026-12-01's removal, below: the frontend wants the action.
+>
+> - **What was built:** `PurchaseService.resendCallback` and `DisbursementService.resendCallback`, at `POST transactions/purchase/resend-callback` and `…/disbursement/resend-callback`, with the frontend's bodies.
+> - **What it does:**
+>   1. it reads the provider's newest callback logged for the transaction (`WebhookLog`, matched by `apps/transaction`);
+>   2. it maps it with that provider's own mapper (`apps/transaction/src/upstream/stored-callback.ts`), checking it against the provider's schema again;
+>   3. it applies it to a PENDING row exactly as the live callback would.
+>
+>   For a purchase: the status, the payment time, the fee rows and `PAYIN_CAPTURED` on SUCCESS, then the merchant's notification. For a payout: the status, the provider's reference, `paidAt` (when the callback arrived) on SUCCESS, the reservation consumed or returned, then the merchant's notification.
+> - **Providers:** purchases, MotionPay QRIS; payouts, MotionPay Transfer (`TRANSFERBANK`) and Biller (e-wallets), Jatelindo and SBI. NOBU has no callback route, so it's a 422.
+> - **Shared so the replay is the live path, not a copy:**
+>   - `calculatePurchaseFee` and `purchaseFeeDetailRows` (`libs/microservice/src/purchase-fee.ts`), now also used by `apps/config` and `apps/transaction`;
+>   - `buildPayinCaptured` (`libs/balance/src/balance.payin.ts`), now also used by `apps/transaction`;
+>   - the five translators' mappings, split unchanged into pure `*.callback.mapper.ts` files.
+>
+>   §1 is kept: the dashboard imports them by path and calls no service.
+> - **Exactly once:** the write is conditional on PENDING, as the live callbacks' are. A late live callback then answers "already terminal", and a second resend is a 409.
+> - **Answers:** 200 with a message saying what was applied and whether the merchant heard; 404; 409 unless PENDING; 422 `NO_STORED_CALLBACK`, `CALLBACK_NOT_REPLAYABLE`, `CALLBACK_NOT_FINAL`, or `FEE_NOT_CONFIGURED` for a paid purchase whose merchant has no fee configuration (where the live path credits the gross with no fee rows).
+> - **Recorded:** a `TransactionAudit` row (`admin:resend-callback`), the callback and `callbackReplay` in `metadata`, and the admin as `createdBy` on the fee rows and ledger entries.
+> - **2026-12-01's reasons, answered:**
+>   - the stored callback is unverified, but the replay trusts it exactly as much as the live path did when it arrived. Open decisions question 4 covers both;
+>   - it acts only on PENDING rows, the one case where a stored callback matters;
+>   - refresh-status asks the provider now, while resend re-applies what the provider already said. Both stay.
+> - **Tests:** `resend-callback.spec.ts`, 20 tests; `stored-callback.spec.ts`, 13 tests, which map each provider's payload both ways and expect the same; `purchase-fee.spec.ts`, 5 tests; `balance.payin.spec.ts`, 3 tests. The live run replayed callbacks that `apps/transaction`'s real webhook services had logged, for every provider above, and matched a purchase and a payout the live path settled, fee row for fee row and leg for leg.
+>
+> **✅ Done 2026-12-01, except refresh-status, which moves to B10.** *(resend-callback's row is superseded by the 2026-12-03 block above.)*
 >
 > | Action (purchase and disbursement) | Decision | Today |
 > |---|---|---|
 > | `notify-merchant` | Kept and built | Re-sends the notification the callback sent, with an audit row |
-> | `resend-callback` | Removed | 404. The frontend removes the button |
+> | `resend-callback` | Removed on 2026-12-01; restored and built on 2026-12-03 | Re-applies the provider's last logged callback to a PENDING row |
 > | `refresh-status` | Kept, built with B10 | 422 `NOT_IMPLEMENTED`. The frontend disables the button |
 >
 > - **`notify-merchant`, what was built:**
@@ -483,7 +533,7 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 >     - Both status columns hold the same status, since a re-send changes none.
 >     - `createdBy` is the admin.
 >   - **Ids:** `purchaseId` and `disbursementId` are the numeric `id`, as a number or a numeric string, as for `withdrawalId`. The frontend's `String(record.id)` works unchanged.
-> - **`resend-callback`, why it was removed:**
+> - **`resend-callback`, why it was removed (superseded on 2026-12-03, see above):**
 >   - The stored callback was never verified: since `503a602`, nothing re-reads the provider. Replaying it could only re-apply an unverified body.
 >   - A row that is already final ignores it anyway, because of the idempotency guard.
 >   - Refresh status is the real version of this action.
@@ -969,7 +1019,7 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 1. ✅ **B1–B3 together — done 2026-11-30.** They touched every controller once, and the frontend needed no change. B3's decision: agents no longer register merchants.
 2. ✅ **B4–B7 — done 2026-11-30.** D21's contract was decided first. B7 covers `MANUAL` approval; `API` approval is B31. B13 is deferred to a future release.
 3. ✅ **B11 — done 2026-12-01.** The frontend's forms work against it unchanged. ADMIN needs 16 characters, as SUPER_ADMIN does.
-4. ✅ **B8 and B9 — done 2026-12-01.** Settle and resend-callback are removed, and notify-merchant is built. Refresh-status answers 422 until B10.
+4. ✅ **B8 and B9 — done 2026-12-01, corrected 2026-12-03.** Notify-merchant was built on 2026-12-01. Settle and resend-callback were removed then, by mistake, and are restored and built on 2026-12-03: Settle queues a run for each selected merchant and method under its policy, and resend-callback re-applies the provider's last logged callback to a PENDING purchase or payout, for every provider whose callback the system reads. Refresh-status answers 422 until B10.
 5. ✅ **B12 — done 2026-12-02.** Admin-only `POST` and `GET balance/adjustment`. Beyond the plan, it refuses to release a reservation a PENDING payout or withdrawal still holds, and a second identical submit within a minute. A stuck payout therefore still needs item 6.
 6. ✅ **B10, the manual half — done 2026-12-02.** `POST transactions/disbursement/resolve` and `GET transactions/disbursement/stuck`. The payout movement builders are shared through `libs/balance`, and the payout callback's write is conditional on PENDING. Item 1 and refresh-status still wait for Open decisions question 1.
 7. ✅ **Small routes and guards — done 2026-12-03.** B26's fan-out covers purchase methods only, B25 refuses retiring a provider with windows in force or upcoming, and B24's `GET super-admin/provider-names` and B17's `GET permissions/me` exist. `GET permissions` turns admin-only once the frontend has switched to `/me`.
@@ -998,7 +1048,7 @@ Part 1 is the questions to answer; part 2 is what is being built without an answ
 | 1 | B10 item 1 and refresh-status, B31 | Backend dev | How does the dashboard reach the provider calls in `apps/transaction`? §1 rules out inter-service calls. The ways named so far: an internal endpoint or queue in `apps/transaction`; the provider clients moved into a library; or a request row that `apps/transaction` picks up itself. One answer unblocks all three |
 | 2 | B31 | Backend dev | Which provider pays a withdrawal approved by `API`? The fee was charged at create from the merchant's routed provider, so paying through another changes the real cost |
 | 3 | B14 | Backend dev | Review the fix before `dev` next reaches `main` (built 2026-12-03, `636a870` on `dev`): a `'*'` run skips methods with their own in-force policy. Keep it, or revert `636a870` and fan every mode out per method instead, as `FOLLOW_UPSTREAM` does? The diff is one method and one SQL line in `settlement.service.ts`, with its spec |
-| 4 | Provider callbacks (B9 note) | Backend dev | Since `503a602`, the webhook services trust the callback body, and the IP allowlists are the only gate. Is that the intended design, or should the status re-read come back? Since item 8 (2026-12-03) their comments say what the code does now |
+| 4 | Provider callbacks (B9 note) | Backend dev | Since `503a602`, the webhook services trust the callback body, and the IP allowlists are the only gate. Is that the intended design, or should the status re-read come back? Since item 8 (2026-12-03) their comments say what the code does now. Since 2026-12-03 resend-callback re-applies a logged callback with the same trust, so if the re-read comes back it should use it too |
 | 5 | B16 | Backend dev | Until SBI and NOBU are finished, should `POST super-admin/provider` refuse to activate them? Today only the frontend's "not integrated yet" caution stops an admin routing merchants to a provider that can't carry the money. Since B24 the backend reports both as `integrated: false`, so a refusal would be one check against `PROVIDERS_NOT_YET_INTEGRATED` |
 | 6 | B16 | The providers, through the backend dev | SBI: base URL, a live capture to check the signature, callback IPs, the `RC:31` reversal path. NOBU: its payin API |
 | 7 | Merchant webhook URLs (B9 note) | Backend dev | Refuse private and link-local addresses at registration, `169.254.169.254` included? Both apps POST to whatever a merchant registers. A UAT setup that registers one would need an exception |
@@ -1036,13 +1086,15 @@ Part 1 is the questions to answer; part 2 is what is being built without an answ
 | B17 (built 2026-12-03) | `GET permissions/me` first, leaving out rows with no role. `GET permissions` becomes admin-only only after the frontend switches | `apps/dashboard` |
 | B30: fee cache (built 2026-12-03) | Every row of a fee or shareholder batch, deletes included, drops its Redis entry after the commit, and none if the batch fails | `apps/dashboard`, read by `apps/config` |
 | B30: Nobu token (built 2026-12-03) | Nobu's token is cached under `NOBU`, not `SBI` | `apps/transaction` |
+| B8 (built 2026-12-03) | Settle queues a `SettlementRun` due now per selected merchant and payment method with a row due under its policy, `createdBy` the admin, and none when a PENDING run is waiting; it settles nothing itself. Each row is answered with its outcome, worked out with the engine's own policy lookup and functions | `apps/dashboard`, `apps/settlement` (policy functions only) |
+| B9 resend-callback (built 2026-12-03) | Only for PENDING rows; the newest logged callback; the provider's own mapper; applied as the live callback, with the shared fee and ledger builders. A paid purchase with no fee configuration is refused (422), where the live path credits the gross. A payout's `paidAt` is when the callback arrived | `apps/dashboard`, `apps/transaction` (mappers split out), `apps/config` and `libs/microservice` (fee arithmetic moved), `libs/balance` (payin builder) |
 | B18 (built 2026-12-03) | Admins only. `attention` as `FAILED`, `RETRIED`, `LEASE_EXPIRED` or `OVERDUE`, with the sweeper's own thresholds and the documented query's hour; the stuck view keeps `FAILED` runs. A batch's purchases through `batchId` on `settlement/settled`. Read from the replica | `apps/dashboard`, `apps/settlement` (constants only) |
 
 ---
 
 ## Appendix A — every frontend call against the backend
 
-Generated from `src/api/*.ts` (frontend) and `apps/dashboard/src/**/*.controller.ts` (backend) at the commits above. The `@Roles` column was regenerated from the code on 2026-11-30, after B1–B3. The handler locations, roles and statuses were regenerated again after B4–B7, the same day, and the five `user/*` rows after B11, on 2026-12-01. The settlement and purchase/disbursement rows were regenerated after B8–B9, the same day, and the `permissions` and `super-admin/*` handler lines after item 7, on 2026-12-03, the `merchant/*` config lines after item 8, and the `settlement/*` lines after B18, all the same day. Re-verified against frontend `c570928` after the push (2026-12-03): the same 66 calls, with the same handlers and statuses. It names the role list the handler or its controller declares (a handler's own list wins); the lists' members are in B2's table and `auth/auth.constant.ts`. Before B1–B3, every route below except `super-admin/*`, the two registrations and settlement-policy was open to any logged-in user. Excluded: the frontend's own mock (`home/line`, `home/pie`, `notifications`, see B28) and the external region API (`emsifa.com/api-wilayah-indonesia`, called from the browser).
+Generated from `src/api/*.ts` (frontend) and `apps/dashboard/src/**/*.controller.ts` (backend) at the commits above. The `@Roles` column was regenerated from the code on 2026-11-30, after B1–B3. The handler locations, roles and statuses were regenerated again after B4–B7, the same day, and the five `user/*` rows after B11, on 2026-12-01. The settlement and purchase/disbursement rows were regenerated after B8–B9, the same day, and the `permissions` and `super-admin/*` handler lines after item 7, on 2026-12-03, the `merchant/*` config lines after item 8, the `settlement/*` lines after B18, and the settlement and purchase/disbursement rows again after B8–B9 were restored, all the same day. Re-verified against frontend `c570928` after the push (2026-12-03): the same 66 calls, with the same handlers and statuses. It names the role list the handler or its controller declares (a handler's own list wins); the lists' members are in B2's table and `auth/auth.constant.ts`. Before B1–B3, every route below except `super-admin/*`, the two registrations and settlement-policy was open to any logged-in user. Excluded: the frontend's own mock (`home/line`, `home/pie`, `notifications`, see B28) and the external region API (`emsifa.com/api-wilayah-indonesia`, called from the browser).
 
 | # | Method | Path | Frontend caller | Backend handler | `@Roles` (2026-11-30) | Status |
 |---|---|---|---|---|---|---|
@@ -1079,9 +1131,9 @@ Generated from `src/api/*.ts` (frontend) and `apps/dashboard/src/**/*.controller
 | 31 | POST | `reconciliation/file-upload/csv` | `src/api/reconciliation.api.ts:53` | — | — | ❌ Missing, out of dashboard scope (B20) |
 | 32 | GET | `reconciliation/recon` | `src/api/reconciliation.api.ts:14` | — | — | ❌ Missing, out of dashboard scope (B20) |
 | 33 | GET | `reconciliation/unrecon` | `src/api/reconciliation.api.ts:28` | — | — | ❌ Missing, out of dashboard scope (B20) |
-| 34 | POST | `settlement/settle` | `src/api/settlement.api.ts:36` | — | — | ❌ Removed (B8, 2026-12-01). The frontend removes its buttons |
-| 35 | GET | `settlement/settled` | `src/api/settlement.api.ts:30` | `findAllSettled` (`modules/settlement/settlement.controller.ts:33`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists |
-| 36 | GET | `settlement/unsettled` | `src/api/settlement.api.ts:13` | `findAllUnsettled` (`modules/settlement/settlement.controller.ts:44`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists |
+| 34 | POST | `settlement/settle` | `src/api/settlement.api.ts:36` | `settle` (`modules/settlement/settlement.controller.ts:121`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists (B8, 2026-12-03). Removed 2026-12-01, restored |
+| 35 | GET | `settlement/settled` | `src/api/settlement.api.ts:30` | `findAllSettled` (`modules/settlement/settlement.controller.ts:48`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists |
+| 36 | GET | `settlement/unsettled` | `src/api/settlement.api.ts:13` | `findAllUnsettled` (`modules/settlement/settlement.controller.ts:59`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists |
 | 37 | GET | `super-admin/base-fee` | `src/api/super-admin.api.ts:42` | `findAllBaseFee` (`super-admin/super-admin.controller.ts:60`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
 | 38 | POST | `super-admin/base-fee` | `src/api/super-admin.api.ts:47` | `upsertBaseFee` (`super-admin/super-admin.controller.ts:49`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
 | 39 | GET | `super-admin/provider` | `src/api/super-admin.api.ts:27` | `findAllProvider` (`super-admin/super-admin.controller.ts:113`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
@@ -1091,14 +1143,14 @@ Generated from `src/api/*.ts` (frontend) and `apps/dashboard/src/**/*.controller
 | 43 | POST | `super-admin/reset-password` | `src/api/super-admin.api.ts:17` | `resetPassword` (`super-admin/super-admin.controller.ts:41`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
 | 44 | GET | `super-admin/settlement-window` | `src/api/super-admin.api.ts:52` | `findAllSettlementWindow` (`super-admin/super-admin.controller.ts:158`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
 | 45 | POST | `super-admin/settlement-window` | `src/api/super-admin.api.ts:57` | `upsertSettlementWindow` (`super-admin/super-admin.controller.ts:140`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
-| 46 | GET | `transactions/disbursement` | `src/api/transaction-disbursement.api.ts:14` | `findAll` (`modules/disbursement/disbursement.controller.ts:43`) | `DASHBOARD_ROLES` | ✅ Exists |
-| 47 | POST | `transactions/disbursement/notify-merchant` | `src/api/transaction-disbursement.api.ts:32` | `notifyMerchant` (`modules/disbursement/disbursement.controller.ts:87`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists (B9) |
-| 48 | POST | `transactions/disbursement/refresh-status` | `src/api/transaction-disbursement.api.ts:26` | `refreshStatus` (`modules/disbursement/disbursement.controller.ts:69`) | `TRANSACTION_OPERATOR_ROLES` | 🟡 422 `NOT_IMPLEMENTED` until B10 |
-| 49 | POST | `transactions/disbursement/resend-callback` | `src/api/transaction-disbursement.api.ts:20` | — | — | ❌ Removed (B9, 2026-12-01). The frontend removes its button |
-| 50 | GET | `transactions/purchase` | `src/api/transaction-purchase.api.ts:14` | `findAll` (`modules/purchase/purchase.controller.ts:37`) | `DASHBOARD_ROLES` | ✅ Exists |
-| 51 | POST | `transactions/purchase/notify-merchant` | `src/api/transaction-purchase.api.ts:32` | `notifyMerchant` (`modules/purchase/purchase.controller.ts:80`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists (B9) |
-| 52 | POST | `transactions/purchase/refresh-status` | `src/api/transaction-purchase.api.ts:26` | `refreshStatus` (`modules/purchase/purchase.controller.ts:63`) | `TRANSACTION_OPERATOR_ROLES` | 🟡 422 `NOT_IMPLEMENTED` until B10 |
-| 53 | POST | `transactions/purchase/resend-callback` | `src/api/transaction-purchase.api.ts:20` | — | — | ❌ Removed (B9, 2026-12-01). The frontend removes its button |
+| 46 | GET | `transactions/disbursement` | `src/api/transaction-disbursement.api.ts:14` | `findAll` (`modules/disbursement/disbursement.controller.ts:44`) | `DASHBOARD_ROLES` | ✅ Exists |
+| 47 | POST | `transactions/disbursement/notify-merchant` | `src/api/transaction-disbursement.api.ts:32` | `notifyMerchant` (`modules/disbursement/disbursement.controller.ts:115`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists (B9) |
+| 48 | POST | `transactions/disbursement/refresh-status` | `src/api/transaction-disbursement.api.ts:26` | `refreshStatus` (`modules/disbursement/disbursement.controller.ts:97`) | `TRANSACTION_OPERATOR_ROLES` | 🟡 422 `NOT_IMPLEMENTED` until B10 |
+| 49 | POST | `transactions/disbursement/resend-callback` | `src/api/transaction-disbursement.api.ts:20` | `resendCallback` (`modules/disbursement/disbursement.controller.ts:69`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists (B9, 2026-12-03). Removed 2026-12-01, restored |
+| 50 | GET | `transactions/purchase` | `src/api/transaction-purchase.api.ts:14` | `findAll` (`modules/purchase/purchase.controller.ts:40`) | `DASHBOARD_ROLES` | ✅ Exists |
+| 51 | POST | `transactions/purchase/notify-merchant` | `src/api/transaction-purchase.api.ts:32` | `notifyMerchant` (`modules/purchase/purchase.controller.ts:113`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists (B9) |
+| 52 | POST | `transactions/purchase/refresh-status` | `src/api/transaction-purchase.api.ts:26` | `refreshStatus` (`modules/purchase/purchase.controller.ts:96`) | `TRANSACTION_OPERATOR_ROLES` | 🟡 422 `NOT_IMPLEMENTED` until B10 |
+| 53 | POST | `transactions/purchase/resend-callback` | `src/api/transaction-purchase.api.ts:20` | `resendCallback` (`modules/purchase/purchase.controller.ts:64`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists (B9, 2026-12-03). Removed 2026-12-01, restored |
 | 54 | GET | `transactions/topup` | `src/api/transaction-top-up.api.ts:32` | `findAll` (`modules/topup/topup.controller.ts:37`) | `DASHBOARD_ROLES` | ✅ Exists |
 | 55 | POST | `transactions/topup` | `src/api/transaction-top-up.api.ts:6` | `create` (`modules/topup/topup.controller.ts:58`) | `TOPUP_REQUESTER_ROLES` | ✅ Exists (B4) |
 | 56 | POST | `transactions/topup/approve` | `src/api/transaction-top-up.api.ts:12` | `approve` (`modules/topup/topup.controller.ts:73`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists (B5) |
@@ -1113,6 +1165,6 @@ Generated from `src/api/*.ts` (frontend) and `apps/dashboard/src/**/*.controller
 | 65 | GET | `user/profile` | `src/api/user.api.ts:6` | `profile` (`modules/user/user.controller.ts:36`) | `DASHBOARD_ROLES` | ✅ Exists |
 | 66 | PATCH | `user/profile` | `src/api/user.api.ts:15` | `updateProfile` (`modules/user/user.controller.ts:49`) | `DASHBOARD_ROLES` | ✅ Exists (B11) |
 
-**Backend route nothing calls:** since B12, `POST` and `GET balance/adjustment` (`modules/balance/balance.controller.ts:98`, `:113`), and since B10 `GET transactions/disbursement/stuck` and `POST transactions/disbursement/resolve` (`modules/disbursement/disbursement.controller.ts:110`, `:128`), until the frontend builds their screens. Since item 7, also `GET super-admin/provider-names` (`super-admin/super-admin.controller.ts:126`, B24) and `GET permissions/me` (`modules/permission/permission.controller.ts:46`, B17), until the frontend switches to them. Since B18, also `GET settlement/runs`, `/runs/stuck` and `/runs/:runId/batches` (`modules/settlement/settlement.controller.ts:55`, `:73`, `:90`), until the frontend builds their screens. `GET merchant/:merchantId/interval`, the leftover, was removed in B30 (2026-12-03). `GET app` and `GET health` are infrastructure.
+**Backend route nothing calls:** since B12, `POST` and `GET balance/adjustment` (`modules/balance/balance.controller.ts:98`, `:113`), and since B10 `GET transactions/disbursement/stuck` and `POST transactions/disbursement/resolve` (`modules/disbursement/disbursement.controller.ts:138`, `:156`), until the frontend builds their screens. Since item 7, also `GET super-admin/provider-names` (`super-admin/super-admin.controller.ts:126`, B24) and `GET permissions/me` (`modules/permission/permission.controller.ts:46`, B17), until the frontend switches to them. Since B18, also `GET settlement/runs`, `/runs/stuck` and `/runs/:runId/batches` (`modules/settlement/settlement.controller.ts:70`, `:88`, `:105`), until the frontend builds their screens. `GET merchant/:merchantId/interval`, the leftover, was removed in B30 (2026-12-03). `GET app` and `GET health` are infrastructure.
 
 Backend handler paths are relative to `apps/dashboard/src/`.
