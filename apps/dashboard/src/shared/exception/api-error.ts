@@ -33,6 +33,12 @@ export const ApiErrorCode = {
   WEBHOOK_URL_NOT_SET: 'WEBHOOK_URL_NOT_SET',
   /** The merchant's webhook endpoint refused the notification, or never answered. */
   MERCHANT_WEBHOOK_FAILED: 'MERCHANT_WEBHOOK_FAILED',
+  /** Resend callback: no provider callback was ever logged for this transaction. */
+  NO_STORED_CALLBACK: 'NO_STORED_CALLBACK',
+  /** Resend callback: the stored callback can't be read as its provider's callback. */
+  CALLBACK_NOT_REPLAYABLE: 'CALLBACK_NOT_REPLAYABLE',
+  /** Resend callback: the provider's last word was not a final status. */
+  CALLBACK_NOT_FINAL: 'CALLBACK_NOT_FINAL',
   INTERNAL_ERROR: 'INTERNAL_ERROR',
 } as const;
 export type ApiErrorCode = (typeof ApiErrorCode)[keyof typeof ApiErrorCode];

@@ -1,9 +1,9 @@
 import { MotionPayConfig } from '@app/configuration';
-import { ProviderNameEnum, isIpAllowed } from '@app/microservice';
-import { METADATA_KEY, UpstreamWebhookTransferDto } from '@app/upstream';
+import { isIpAllowed } from '@app/microservice';
+import { UpstreamWebhookTransferDto } from '@app/upstream';
 import { Injectable, Logger } from '@nestjs/common';
 import { MotionPayTransferCallbackDto } from '../dto';
-import { mapMotionPayTransferStatus } from '../helper';
+import { mapMotionPayTransferCallback } from './motionpay-transfer.callback.mapper';
 
 /**
  * Either a normalised notification the business layer can act on, or a reason
@@ -50,39 +50,18 @@ export class MotionPayTransferCallbackService {
       return { accepted: false, reason: 'origin not allowed' };
     }
 
-    // Without our own reference there is nothing to look up. Unlike QRIS, the
-    // provider's id is not our lookup key here - their status endpoint is keyed
-    // by `external_id`, so a callback missing it is unusable.
-    if (!providerReference) {
+    // Without our own reference there is nothing to look up, and without the
+    // provider's there is nothing to record: the mapper refuses either.
+    const mapped = mapMotionPayTransferCallback(payload);
+    if (!mapped.accepted) {
       this.logger.warn({
-        msg: 'Transfer callback carried no transaction_id - nothing to match',
+        msg: `Transfer callback refused: ${mapped.reason}`,
         sourceIp,
-        providerReference: payload.data.transaction_id,
-      });
-      return { accepted: false, reason: 'no transaction_id' };
-    }
-
-    if (!systemReference) {
-      this.logger.warn({
-        msg: 'Transfer callback carried no external_id - nothing to match',
-        sourceIp,
-        systemReference: payload.data.external_id,
-      });
-      return { accepted: false, reason: 'no external_id' };
-    }
-
-    return {
-      accepted: true,
-      webhook: {
-        systemReference,
         providerReference,
-        providerName: ProviderNameEnum.MOTIONPAY,
-        status: mapMotionPayTransferStatus(payload.status.code),
-        message: payload.status.message ?? null,
-        metadata: { [METADATA_KEY.TRANSFER_CALLBACK]: payload },
-        rawPayload: payload as unknown as Record<string, unknown>,
-      },
-    };
+        systemReference,
+      });
+    }
+    return mapped;
   }
 
   /**

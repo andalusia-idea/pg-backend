@@ -1,12 +1,9 @@
 import { JatelindoConfig } from '@app/configuration';
 import { Injectable, Logger } from '@nestjs/common';
 import { JatelindoTransferCallbackDto } from '../dto';
-import { METADATA_KEY, UpstreamWebhookTransferDto } from '@app/upstream';
-import { isIpAllowed, ProviderNameEnum } from '@app/microservice';
-import {
-  JATELINDO_RESPONSE_CODE,
-  jatelindoMapperResponseCode,
-} from '../helper';
+import { UpstreamWebhookTransferDto } from '@app/upstream';
+import { isIpAllowed } from '@app/microservice';
+import { mapJatelindoTransferCallback } from './jatelindo-transfer.callback.mapper';
 
 export type JatelindoTransferTranslation =
   | { accepted: false; reason: string }
@@ -22,7 +19,6 @@ export class JatelindoTransferCallbackService {
     payload: JatelindoTransferCallbackDto,
     sourceIp: string | null,
   ): JatelindoTransferTranslation {
-    const systemReference = payload.traceNumber;
     const providerReference = payload.jpaReferenceNo;
 
     if (!this.isAllowedOrigin(sourceIp)) {
@@ -34,22 +30,7 @@ export class JatelindoTransferCallbackService {
       return { accepted: false, reason: 'origin not allowed' };
     }
 
-    const status = jatelindoMapperResponseCode(
-      payload.status.responseCode as JATELINDO_RESPONSE_CODE,
-    );
-
-    return {
-      accepted: true,
-      webhook: {
-        systemReference,
-        providerReference,
-        providerName: ProviderNameEnum.JATELINDO,
-        status,
-        message: payload.status.message,
-        metadata: { [METADATA_KEY.TRANSFER_CALLBACK]: payload },
-        rawPayload: payload,
-      },
-    };
+    return { accepted: true, webhook: mapJatelindoTransferCallback(payload) };
   }
 
   private isAllowedOrigin(sourceIp: string | null): boolean {

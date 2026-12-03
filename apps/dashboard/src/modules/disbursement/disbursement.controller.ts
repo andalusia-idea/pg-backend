@@ -26,6 +26,7 @@ import { DisbursementService } from './disbursement.service';
 import { DisbursementTransactionDto } from './dto/disbursement-transaction.dto';
 import {
   ResolveDisbursementDto,
+  ResendDisbursementCallbackResultDto,
   ResolveDisbursementResultDto,
   StuckDisbursementQueryDto,
 } from './dto/resolve-disbursement.dto';
@@ -60,11 +61,38 @@ export class DisbursementController {
   }
 
   /**
+   * Re-applies the provider's last logged callback to a payout still PENDING
+   * (B9): the status, the reservation consumed or given back, an audit row,
+   * then the merchant's notification. 409 unless PENDING; 422 when no
+   * callback was logged, it can't be read, or it isn't final.
+   */
+  @Post('resend-callback')
+  @Roles(...TRANSACTION_OPERATOR_ROLES)
+  @CheckPolicies()
+  @ApiOperation({
+    summary: "Re-apply the provider's last callback to a PENDING payout",
+  })
+  @ApiBody({ type: DisbursementCallbackActionDto })
+  @ApiOkResponse({ type: ResponseDto })
+  async resendCallback(
+    @CurrentAuthInfo() authInfo: AuthInfoDto,
+    @Body() dto: DisbursementCallbackActionDto,
+  ): Promise<ResponseDto<ResendDisbursementCallbackResultDto>> {
+    const result = await this.disbursementService.resendCallback(authInfo, dto);
+    const { status } = result.callback;
+    const applied = `Disbursement ${dto.disbursementId} set to ${status} from the provider's callback.`;
+    return new ResponseDto({
+      status: ResponseStatus.UPDATED,
+      message: result.merchantNotification.delivered
+        ? `${applied} The merchant was notified.`
+        : `${applied} The merchant was not notified: ${result.merchantNotification.detail}`,
+      data: result,
+    });
+  }
+
+  /**
    * Not built yet: a 422 `NOT_IMPLEMENTED` (B9). For a payout this is B10's
    * provider status inquiry; see `refreshStatusNotBuilt`.
-   *
-   * `resend-callback` used to sit beside it and was removed (B9), for the
-   * reason given on the purchase controller.
    */
   @Post('refresh-status')
   @Roles(...TRANSACTION_OPERATOR_ROLES)

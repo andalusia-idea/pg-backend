@@ -22,8 +22,15 @@ import Decimal from 'decimal.js';
 import { AuthInfoDto } from '../../auth/dto/auth-info.dto';
 import { ApiError, ResponseException } from '../../shared/exception';
 import { Page, Pageable, paging } from '../../shared/pagination';
+import { mapStoredPayoutCallback } from 'apps/transaction/src/upstream/stored-callback';
 import {
+  AppliedCallbackDto,
+  AUDIT_SOURCE_RESEND_CALLBACK,
+  callbackNotFinal,
+  callbackNotReplayable,
+  callbackReplayRecord,
   FilterTransactionDto,
+  latestStoredCallback,
   mapFeeDetails,
   MerchantNotification,
   MerchantNotificationService,
@@ -34,9 +41,9 @@ import { DisbursementCallbackActionDto } from './dto/disbursement-callback-actio
 import { DisbursementTransactionDto } from './dto/disbursement-transaction.dto';
 import {
   DEFAULT_STUCK_AFTER_HOURS,
-  DisbursementResolution,
   MerchantNotificationOutcomeDto,
   ResolveDisbursementDto,
+  ResendDisbursementCallbackResultDto,
   ResolveDisbursementResultDto,
   StuckDisbursementQueryDto,
 } from './dto/resolve-disbursement.dto';
@@ -235,22 +242,180 @@ export class DisbursementService {
     authInfo: AuthInfoDto,
     dto: ResolveDisbursementDto,
   ): Promise<ResolveDisbursementResultDto> {
-    const isPaid = dto.status === DisbursementResolution.SUCCESS;
     // The callback stamps `paidAt` when it confirms; this is that moment here.
     const resolvedAt = new Date();
 
-    const row = await this.prismaMaster.$transaction(async (tx) => {
+    const row = await this.applyOutcome({
+      disbursementId: dto.disbursementId,
+      status: dto.status,
+      at: resolvedAt,
+      createdBy: authInfo.userId,
+      auditSource: AUDIT_SOURCE_RESOLVE,
+      verb: 'resolved',
+      // `TransactionAudit` has no column for a reason, so it goes into
+      // `metadata`, beside what the provider answered at create.
+      metadata: {
+        [RESOLUTION_METADATA_KEY]: {
+          status: dto.status,
+          reason: dto.reason,
+          evidence: dto.evidence ? dto.evidence : null,
+          resolvedBy: authInfo.userId,
+          resolvedAt: resolvedAt.toISOString(),
+        },
+      },
+    });
+
+    return new ResolveDisbursementResultDto({
+      disbursement: toDto(row),
+      merchantNotification: await this.notifyResolved(row),
+    });
+  }
+
+  /**
+   * Re-apply the provider's last callback to a payout still PENDING (B9).
+   *
+   * For a payout whose final callback was logged but never settled it: the
+   * processing failed after `apps/transaction` logged the callback, and the
+   * provider's retries failed too, or never came. The callback is read back
+   * from `WebhookLog`, mapped by the provider's own mapper from
+   * `apps/transaction` (`mapStoredPayoutCallback`), and applied exactly as the
+   * callback would have been:
+   * - the status, the provider's reference, and on success `paidAt`: when the
+   *   callback arrived, which is the moment the live path would have stamped;
+   * - the reservation consumed or given back, by `@app/balance`'s shared
+   *   builders, the same as `apps/transaction` and resolve;
+   * - a `TransactionAudit` row (`admin:resend-callback`), and the callback
+   *   plus who replayed it in `metadata`;
+   * - then the merchant's notification, after the commit, never undoing the
+   *   replay if it fails.
+   *
+   * **What it refuses, changing nothing:** an unknown payout (404); one no
+   * longer PENDING (409, as resolve); one with no logged callback, or whose
+   * callback can't be read, names another payout, or isn't final (422).
+   * Exactly once against a live callback, as resolve: the write is conditional
+   * on PENDING, and so is `apps/transaction`'s.
+   */
+  async resendCallback(
+    authInfo: AuthInfoDto,
+    dto: DisbursementCallbackActionDto,
+  ): Promise<ResendDisbursementCallbackResultDto> {
+    const disbursement =
+      await this.prismaMaster.disbursementTransaction.findFirst({
+        where: { id: dto.disbursementId, deletedAt: null },
+        select: {
+          id: true,
+          status: true,
+          systemReference: true,
+          providerName: true,
+          paymentMethodName: true,
+        },
+      });
+    if (!disbursement) {
+      throw ApiError.notFound(`Disbursement ${dto.disbursementId}`);
+    }
+
+    const label = `disbursement ${disbursement.id}`;
+    if (disbursement.status !== TransactionStatusEnum.PENDING) {
+      throw ApiError.conflict(
+        `Disbursement ${disbursement.id} is ${disbursement.status}; only a PENDING payout's callback can be re-applied`,
+      );
+    }
+
+    const stored = await latestStoredCallback(
+      this.prismaMaster,
+      TransactionTypeEnum.DISBURSEMENT,
+      { id: disbursement.id, label },
+    );
+
+    const mapped = mapStoredPayoutCallback(
+      disbursement.providerName,
+      disbursement.paymentMethodName,
+      stored.payload,
+    );
+    if (!mapped.accepted) callbackNotReplayable(label, stored, mapped.reason);
+
+    const { webhook } = mapped;
+    if (webhook.systemReference !== disbursement.systemReference) {
+      callbackNotReplayable(
+        label,
+        stored,
+        `it names ${webhook.systemReference}, not this payout's ${disbursement.systemReference}`,
+      );
+    }
+    if (!NOTIFIED_STATUSES.includes(webhook.status)) {
+      callbackNotFinal(label, stored, webhook.status);
+    }
+
+    const replayedAt = new Date();
+    const row = await this.applyOutcome({
+      disbursementId: disbursement.id,
+      status: webhook.status,
+      at: stored.receivedAt,
+      createdBy: authInfo.userId,
+      auditSource: AUDIT_SOURCE_RESEND_CALLBACK,
+      verb: 'given its callback',
+      providerReference: webhook.providerReference,
+      metadata: {
+        ...webhook.metadata,
+        ...callbackReplayRecord(stored, authInfo.userId, replayedAt),
+      },
+    });
+
+    return new ResendDisbursementCallbackResultDto({
+      disbursement: toDto(row),
+      callback: new AppliedCallbackDto({
+        webhookLogId: stored.id,
+        receivedAt: stored.receivedAt as unknown as string,
+        status: webhook.status,
+      }),
+      merchantNotification: await this.notifyResolved(row),
+    });
+  }
+
+  /**
+   * Move a PENDING payout to a final status and settle its reservation, in one
+   * transaction: the core of both resolve (B10) and resend-callback (B9).
+   *
+   * **Exactly once.** The status moves by an `updateMany` conditional on
+   * PENDING, as `apps/transaction`'s payout callback does, so a resolve, a
+   * replay and a late callback cannot both settle it: whichever moves it first
+   * owns the money, and the others change nothing.
+   *
+   * `paidAt` is `at` on SUCCESS and null otherwise, as the callback stamps it.
+   * The fee rows are read the way `postPayoutOutcome` reads them, so the legs
+   * match a callback's to the cent.
+   */
+  private async applyOutcome(params: {
+    disbursementId: number;
+    status: string;
+    at: Date;
+    createdBy: number;
+    auditSource: string;
+    /** For the 409: "resolved", "given its callback". */
+    verb: string;
+    providerReference?: string;
+    metadata: Record<string, unknown>;
+  }): Promise<DisbursementRow & NotificationRow> {
+    const isPaid = params.status === TransactionStatusEnum.SUCCESS;
+
+    return this.prismaMaster.$transaction(async (tx) => {
       const { count } = await tx.disbursementTransaction.updateMany({
         where: {
-          id: dto.disbursementId,
+          id: params.disbursementId,
           status: TransactionStatusEnum.PENDING,
           deletedAt: null,
         },
-        data: { status: dto.status, paidAt: isPaid ? resolvedAt : null },
+        data: {
+          status: params.status as TransactionStatusEnum,
+          paidAt: isPaid ? params.at : null,
+          ...(params.providerReference
+            ? { providerReference: params.providerReference }
+            : {}),
+        },
       });
 
       const claimed = await tx.disbursementTransaction.findFirst({
-        where: { id: dto.disbursementId, deletedAt: null },
+        where: { id: params.disbursementId, deletedAt: null },
         select: {
           id: true,
           merchantId: true,
@@ -260,11 +425,11 @@ export class DisbursementService {
         },
       });
       if (!claimed) {
-        throw ApiError.notFound(`Disbursement ${dto.disbursementId}`);
+        throw ApiError.notFound(`Disbursement ${params.disbursementId}`);
       }
       if (count === 0) {
         throw ApiError.conflict(
-          `Disbursement ${claimed.id} is ${claimed.status}; only a PENDING payout can be resolved`,
+          `Disbursement ${claimed.id} is ${claimed.status}; only a PENDING payout can be ${params.verb}`,
         );
       }
 
@@ -278,8 +443,6 @@ export class DisbursementService {
       const netNominal = new Decimal(claimed.netNominal.toString());
 
       if (isPaid) {
-        // The same read as `postPayoutOutcome`, so the fee legs match a
-        // callback's to the cent.
         const feeDetails = await tx.disbursementFeeDetail.findMany({
           where: { disbursementId: claimed.id },
           select: { type: true, nominal: true, agentId: true },
@@ -292,7 +455,7 @@ export class DisbursementService {
             holder,
             netNominal,
             feeDetails,
-            createdBy: authInfo.userId,
+            createdBy: params.createdBy,
           }),
         );
       } else {
@@ -303,7 +466,7 @@ export class DisbursementService {
             sourceId: claimed.id,
             holder,
             netNominal,
-            createdBy: authInfo.userId,
+            createdBy: params.createdBy,
           }),
         );
       }
@@ -313,37 +476,20 @@ export class DisbursementService {
           transactionId: claimed.id,
           transactionType: TransactionTypeEnum.DISBURSEMENT,
           oldStatus: TransactionStatusEnum.PENDING,
-          newStatus: dto.status,
-          source: AUDIT_SOURCE_RESOLVE,
+          newStatus: params.status as TransactionStatusEnum,
+          source: params.auditSource,
         },
       });
 
-      // `TransactionAudit` has no column for a reason, so it goes into
-      // `metadata`, beside what the provider answered at create.
       return tx.disbursementTransaction.update({
         where: { id: claimed.id },
-        data: {
-          metadata: mergeMetadata(claimed.metadata, {
-            [RESOLUTION_METADATA_KEY]: {
-              status: dto.status,
-              reason: dto.reason,
-              evidence: dto.evidence ? dto.evidence : null,
-              resolvedBy: authInfo.userId,
-              resolvedAt: resolvedAt.toISOString(),
-            },
-          }),
-        },
+        data: { metadata: mergeMetadata(claimed.metadata, params.metadata) },
         include: { feeDetails: { where: { deletedAt: null } } },
       });
     });
-
-    return new ResolveDisbursementResultDto({
-      disbursement: toDto(row),
-      merchantNotification: await this.notifyResolved(row),
-    });
   }
 
-  /** Notify the merchant of a payout just resolved, never throwing. */
+  /** Notify the merchant of a payout just resolved or replayed, never throwing. */
   private async notifyResolved(
     row: NotificationRow,
   ): Promise<MerchantNotificationOutcomeDto> {
@@ -359,7 +505,7 @@ export class DisbursementService {
           ? error.getResponseDto().message
           : 'The notification could not be sent';
       this.logger.warn({
-        msg: 'Resolved payout; the merchant was not notified',
+        msg: 'Settled payout by hand; the merchant was not notified',
         disbursementId: row.id,
         merchantId: row.merchantId,
         detail,

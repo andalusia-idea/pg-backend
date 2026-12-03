@@ -1,12 +1,9 @@
 import { MotionPayConfig } from '@app/configuration';
-import { ProviderNameEnum, isIpAllowed } from '@app/microservice';
-import { METADATA_KEY, UpstreamWebhookTransferDto } from '@app/upstream';
+import { isIpAllowed } from '@app/microservice';
+import { UpstreamWebhookTransferDto } from '@app/upstream';
 import { Injectable, Logger } from '@nestjs/common';
 import { MotionPayBillerCallbackDto } from '../dto';
-import {
-  mapMotionPayBillerStatus,
-  motionPayBillerSystemReference,
-} from '../helper';
+import { mapMotionPayBillerCallback } from './motionpay-biller.callback.mapper';
 
 export type MotionPayBillerTranslation =
   | { accepted: false; reason: string }
@@ -53,38 +50,16 @@ export class MotionPayBillerCallbackService {
       return { accepted: false, reason: 'origin not allowed' };
     }
 
-    if (!providerReference) {
+    const mapped = mapMotionPayBillerCallback(payload);
+    if (!mapped.accepted) {
       this.logger.warn({
-        msg: 'Transfer callback carried no transaction_id - nothing to match',
+        msg: `Biller callback refused: ${mapped.reason}`,
         sourceIp,
-        providerReference: providerReference,
+        providerReference,
+        paymentReference,
       });
-      return { accepted: false, reason: 'no transaction_id' };
     }
-
-    if (!paymentReference) {
-      this.logger.warn({
-        msg: 'Biller callback carried no external_id - nothing to match',
-        sourceIp,
-      });
-      return { accepted: false, reason: 'no external_id' };
-    }
-
-    return {
-      accepted: true,
-      webhook: {
-        // The callback echoes the *payment* leg's external_id, which is our
-        // systemReference plus a suffix. Stripping it here is what lets the
-        // business layer look the row up by the reference it actually stores.
-        systemReference: motionPayBillerSystemReference(paymentReference),
-        providerReference: providerReference,
-        providerName: ProviderNameEnum.MOTIONPAY,
-        status: mapMotionPayBillerStatus(payload.status),
-        message: payload.description || payload.message || null,
-        metadata: { [METADATA_KEY.TRANSFER_CALLBACK]: payload },
-        rawPayload: payload as unknown as Record<string, unknown>,
-      },
-    };
+    return mapped;
   }
 
   private isAllowedOrigin(sourceIp: string | null): boolean {

@@ -148,20 +148,26 @@ describe('SettlementService run and batch reads (B18)', () => {
     purchaseCount = jest.fn().mockResolvedValue(0);
     purchaseFindMany = jest.fn().mockResolvedValue([]);
 
-    service = new SettlementService({
-      $transaction: (queries: Promise<unknown>[]) => Promise.all(queries),
-      settlementRun: {
-        count: runCount,
-        findMany: runFindMany,
-        findUnique: runFindUnique,
-      },
-      settlementBatch: {
-        groupBy: batchGroupBy,
-        count: batchCount,
-        findMany: batchFindMany,
-      },
-      purchaseTransaction: { count: purchaseCount, findMany: purchaseFindMany },
-    } as never);
+    service = new SettlementService(
+      {
+        $transaction: (queries: Promise<unknown>[]) => Promise.all(queries),
+        settlementRun: {
+          count: runCount,
+          findMany: runFindMany,
+          findUnique: runFindUnique,
+        },
+        settlementBatch: {
+          groupBy: batchGroupBy,
+          count: batchCount,
+          findMany: batchFindMany,
+        },
+        purchaseTransaction: {
+          count: purchaseCount,
+          findMany: purchaseFindMany,
+        },
+      } as never,
+      {} as never,
+    );
   });
 
   describe('findAllRuns', () => {

@@ -2,12 +2,12 @@ import {
   buildPayinWebhookBody,
   FeeCalculateConfigClient,
   FeeCalculationResultDto,
-  FeeTypeEnum,
   MERCHANT_WEBHOOK_TIMEOUT_MS,
   MerchantSignatureAuthClient,
   PaymentMethodNameEnum,
   ProviderNameEnum,
   getAuditUserId,
+  purchaseFeeDetailRows,
   SYSTEM_USER_ID,
   TransactionStatusEnum,
   TransactionTypeEnum,
@@ -20,17 +20,7 @@ import { Prisma, PrismaClient } from '@transaction/prisma';
 import Decimal from 'decimal.js';
 import { firstValueFrom, timeout } from 'rxjs';
 import { WebhookPayinDto } from './purchase.dto';
-import {
-  BalanceBucketEnum,
-  BalanceDirectionEnum,
-  BalanceHolderTypeEnum,
-  BalanceLeg,
-  BalanceMovement,
-  BalanceReasonEnum,
-  BalanceService,
-  BalanceSourceTypeEnum,
-  INTERNAL_HOLDER_ID,
-} from '@app/balance';
+import { BalanceService, buildPayinCaptured } from '@app/balance';
 
 /**
  * What the caller should answer the provider with.
@@ -164,7 +154,14 @@ export class PurchaseWebhookService {
           ...(fee
             ? {
                 netNominal,
-                feeDetails: { create: this.feeDetails(fee) },
+                // The rows the dashboard writes when it re-applies a stored
+                // callback (B9): one shared builder, so both read alike.
+                feeDetails: {
+                  create: purchaseFeeDetailRows(
+                    fee,
+                    getAuditUserId() ?? SYSTEM_USER_ID,
+                  ),
+                },
               }
             : {}),
           metadata: this.mergeMetadata(purchase.metadata, {
@@ -174,7 +171,15 @@ export class PurchaseWebhookService {
       });
 
       if (isPaid) {
-        const movement = this.buildPayinMovement(purchase, fee);
+        // The provider's callback triggered this, not a person and not a
+        // cron, so the audit identity is the SYSTEM principal.
+        const movement = buildPayinCaptured({
+          purchaseId: purchase.id,
+          merchantId: purchase.merchantId,
+          grossNominal: purchase.nominal,
+          fee,
+          createdBy: SYSTEM_USER_ID,
+        });
 
         // Every share being zero leaves no legs at all, and `post` rejects an
         // empty movement - which would roll back the update above, the very
@@ -215,110 +220,6 @@ export class PurchaseWebhookService {
     }
 
     await this.notifyMerchant(purchase, netNominal, payload.paidAt, status);
-  }
-
-  /**
-   * Credit everyone their share of a captured payment, into PENDING.
-   *
-   * **The provider's cut gets no leg.** MotionPay deducts it upstream, so it
-   * never lands in a balance we track - it stays recorded on the fee detail row
-   * for the export and nothing more.
-   *
-   * **Nor does a share of zero**, for the reason `credit` gives below. Only
-   * the balance legs drop those; the `PurchaseFeeDetail` rows still itemise
-   * every party, including the ones owed nothing, so the breakdown the export
-   * reads stays complete.
-   *
-   * With no fee breakdown the merchant is credited the gross. That is wrong by
-   * the width of the fees, and deliberately preferred to recording nothing:
-   * money did arrive, and the caller logs the missing breakdown for the
-   * settlement sweep to re-derive. Correcting it later is a reversing entry;
-   * never recording it is money that silently does not exist.
-   */
-  private buildPayinMovement(
-    purchase: PurchaseRow,
-    fee: FeeCalculationResultDto | null,
-  ): BalanceMovement {
-    const legs: BalanceLeg[] = [];
-
-    /**
-     * Credit one holder their share - and give a share of exactly nothing no
-     * leg at all.
-     *
-     * A zero here is what configuration produces, not a fault.
-     * `registerMerchant` writes the registering agent into every merchant's
-     * shareholder list at `0.0000%`, and an internal fee can be configured at
-     * zero too; both arrive as a well-formed `0.00`. Passed through, `post()`
-     * refuses it - `assertPositiveMoney` rejects any non-positive leg - and
-     * because that post shares a `$transaction` with the status update, the
-     * throw rolls back a payment that genuinely arrived. The provider then
-     * retries the non-200 three times and drops the notification for good, so
-     * the capture is lost rather than delayed.
-     *
-     * **Zero only.** A negative share is corruption rather than
-     * configuration, and is deliberately left to reach `assertPositiveMoney`
-     * and throw: skipping it would credit the merchant their net while that
-     * much silently went nowhere. (The settlement service's `transfer` skips
-     * everything `<= 0`; this is the stricter half of it, on purpose.)
-     */
-    const credit = (
-      holderType: BalanceHolderTypeEnum,
-      holderId: number,
-      amount: Decimal,
-    ): void => {
-      if (amount.isZero()) return;
-
-      legs.push({
-        holderType,
-        holderId,
-        amount,
-        bucket: BalanceBucketEnum.PENDING,
-        direction: BalanceDirectionEnum.CREDIT,
-      });
-    };
-
-    if (fee) {
-      // `purchase.merchantId`, never `fee.merchantFee.merchantId`. The fee
-      // service echoes the id back and they should agree, but trusting a remote
-      // echo over the row already in hand means a disagreement sends money to
-      // the wrong merchant with nothing to catch it.
-      credit(
-        BalanceHolderTypeEnum.MERCHANT,
-        purchase.merchantId,
-        new Decimal(fee.merchantFee.netNominal),
-      );
-      credit(
-        BalanceHolderTypeEnum.INTERNAL,
-        INTERNAL_HOLDER_ID,
-        new Decimal(fee.internalFee.nominal),
-      );
-
-      for (const agent of fee.agentFee.agents) {
-        credit(
-          BalanceHolderTypeEnum.AGENT,
-          agent.agentId,
-          new Decimal(agent.nominal),
-        );
-      }
-    } else {
-      credit(
-        BalanceHolderTypeEnum.MERCHANT,
-        purchase.merchantId,
-        new Decimal(purchase.nominal),
-      );
-    }
-
-    return {
-      reason: BalanceReasonEnum.PAYIN_CAPTURED,
-      sourceType: BalanceSourceTypeEnum.PURCHASE,
-      sourceId: purchase.id,
-      // The provider's callback triggered this, not a person and not a cron, so
-      // the audit identity is the SYSTEM principal. Pinned by the
-      // `machine_principals` migration, so it is a constant rather than a
-      // lookup - see libs/microservice/src/microservice.constant.ts.
-      createdBy: SYSTEM_USER_ID,
-      legs,
-    };
   }
 
   /**
@@ -458,59 +359,6 @@ export class PurchaseWebhookService {
       });
       return null;
     }
-  }
-
-  /** One row per party. Agents are itemised rather than collapsed to a total. */
-  /**
-   * `createdBy` is set here, on every row, rather than left to the audit
-   * extension.
-   *
-   * These go in as a **nested** create under the parent's `update`, and the
-   * extension only merges audit fields into the top level - it sees one `update`
-   * on `PurchaseTransaction` and never walks into the relation payload. So the
-   * parent row gets stamped and these do not, which is especially easy to miss
-   * because `PurchaseFeeDetail` *is* in `AUDITED_MODELS` and therefore looks
-   * covered.
-   *
-   * The principal comes from CLS so this does not care which path it is on: the
-   * callback interceptor puts the provider's id there, `MerchantSignatureGuard`
-   * puts the merchant's. `SYSTEM_USER_ID` only if neither did, which would mean
-   * a caller with no context at all rather than a fee attributable to anyone.
-   */
-  private feeDetails(
-    fee: FeeCalculationResultDto,
-  ): Prisma.PurchaseFeeDetailCreateWithoutTransactionInput[] {
-    const createdBy = getAuditUserId() ?? SYSTEM_USER_ID;
-
-    return [
-      {
-        createdBy,
-        type: FeeTypeEnum.MERCHANT,
-        nominal: new Decimal(fee.merchantFee.nominal),
-        feePercentage: new Decimal(fee.merchantFee.feePercentage),
-      },
-      {
-        createdBy,
-        type: FeeTypeEnum.PROVIDER,
-        nominal: new Decimal(fee.providerFee.nominal),
-        feeFixed: new Decimal(fee.providerFee.feeFixed),
-        feePercentage: new Decimal(fee.providerFee.feePercentage),
-      },
-      {
-        createdBy,
-        type: FeeTypeEnum.INTERNAL,
-        nominal: new Decimal(fee.internalFee.nominal),
-        feeFixed: new Decimal(fee.internalFee.feeFixed),
-        feePercentage: new Decimal(fee.internalFee.feePercentage),
-      },
-      ...fee.agentFee.agents.map((agent) => ({
-        createdBy,
-        type: FeeTypeEnum.AGENT,
-        agentId: agent.agentId,
-        nominal: new Decimal(agent.nominal),
-        feePercentage: new Decimal(agent.feePercentage),
-      })),
-    ];
   }
 
   /**

@@ -102,6 +102,7 @@ describe('notify-merchant and refresh-status (B9)', () => {
         {
           send,
         } as never,
+        {} as never,
       );
       return { service, master };
     };
@@ -197,6 +198,7 @@ describe('notify-merchant and refresh-status (B9)', () => {
         {
           send,
         } as never,
+        {} as never,
       );
     };
 

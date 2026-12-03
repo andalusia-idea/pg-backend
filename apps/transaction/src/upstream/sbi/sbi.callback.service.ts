@@ -1,12 +1,8 @@
 import { SbiConfig } from '@app/configuration';
-import { isIpAllowed, ProviderNameEnum } from '@app/microservice';
-import { METADATA_KEY, UpstreamWebhookTransferDto } from '@app/upstream';
+import { isIpAllowed } from '@app/microservice';
+import { UpstreamWebhookTransferDto } from '@app/upstream';
 import { Injectable, Logger } from '@nestjs/common';
-import {
-  parseSbiReplyFields,
-  SBI_REPLY_FIELD,
-  sbiMapperReply,
-} from './sbi.constant';
+import { mapSbiCallback } from './sbi.callback.mapper';
 import { SbiCallbackDto } from './sbi.dto';
 
 export type SbiCallbackTranslation =
@@ -43,30 +39,22 @@ export class SbiCallbackService {
       return { accepted: false, reason: 'origin not allowed' };
     }
 
-    const raw = payload.message ?? '';
-    const reply = sbiMapperReply(raw);
-    const fields = parseSbiReplyFields(raw);
-
-    // `serverId` is SBI's own id and the best reference available. Falling back
-    // to our own reference rather than an empty string, for the same reason
-    // `SbiService.createTransfer` does: `DisbursementTransaction
-    // .providerReference` is `String? @unique`, so `''` would be taken by the
-    // first payout and collide on every one after. Writing our own reference
-    // back is also idempotent here - `createTransfer` already used it as its own
-    // fallback, so the update is a no-op rather than a second distinct value.
-    const providerReference =
-      payload.serverId ?? fields[SBI_REPLY_FIELD.SERIAL] ?? systemReference;
+    const webhook = mapSbiCallback(payload);
+    const { responseCode, integrationFault } = webhook.metadata as {
+      responseCode: string | null;
+      integrationFault: boolean;
+    };
 
     this.logger.log({
       msg: 'SBI callback translated',
       systemReference,
-      providerReference,
-      status: reply.status,
-      responseCode: reply.responseCode,
-      integrationFault: reply.integrationFault,
+      providerReference: webhook.providerReference,
+      status: webhook.status,
+      responseCode,
+      integrationFault,
     });
 
-    if (reply.responseCode === null && raw === '') {
+    if (responseCode === null && webhook.message === null) {
       // Worth its own line. A callback with no message cannot say anything about
       // the outcome, so it resolves to PENDING and the reservation stays held -
       // correct, but it means the callback achieved nothing and somebody has to
@@ -78,23 +66,7 @@ export class SbiCallbackService {
       });
     }
 
-    return {
-      accepted: true,
-      webhook: {
-        systemReference,
-        providerReference,
-        providerName: ProviderNameEnum.SBI,
-        status: reply.status,
-        message: raw === '' ? null : raw,
-        metadata: {
-          [METADATA_KEY.TRANSFER_CALLBACK]: payload,
-          responseCode: reply.responseCode,
-          integrationFault: reply.integrationFault,
-          fields,
-        },
-        rawPayload: payload,
-      },
-    };
+    return { accepted: true, webhook };
   }
 
   /**

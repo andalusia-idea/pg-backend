@@ -1,4 +1,12 @@
-import { Controller, Get, Param, ParseIntPipe, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  ParseIntPipe,
+  Post,
+  Query,
+} from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOkResponse,
@@ -6,11 +14,18 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { TRANSACTION_OPERATOR_ROLES } from '../../auth/auth.constant';
-import { CheckPolicies, Roles } from '../../auth/decorator';
+import { CheckPolicies, CurrentAuthInfo, Roles } from '../../auth/decorator';
+import { AuthInfoDto } from '../../auth/dto/auth-info.dto';
 import { Page, Pagination } from '../../shared/pagination';
 import type { Pageable } from '../../shared/pagination';
+import { ResponseDto, ResponseStatus } from '../../shared/response.dto';
 import { PurchaseTransactionDto } from '../purchase/dto/purchase-transaction.dto';
 import { FilterSettlementDto } from './dto/filter-settlement.dto';
+import {
+  SettlePurchaseOutcome,
+  SettleResultDto,
+  SettleUnsettledDto,
+} from './dto/settle-unsettled.dto';
 import {
   FilterSettlementRunDto,
   FilterStuckSettlementRunDto,
@@ -103,12 +118,70 @@ export class SettlementController {
     return this.settlementService.findBatchesByRun(runId, pageable);
   }
 
-  // `POST settlement/settle` was removed (B8, 2026-12-01). It was a stub, and
-  // the decision was not to build it: `apps/settlement` settles automatically,
-  // at each boundary of the merchant's policy, claiming every ripe purchase
-  // and posting PENDING to AVAILABLE in the same transaction. It settles per
-  // merchant and cutoff, never by chosen rows, and stamping `settlementAt` by
-  // hand would mark purchases settled with no money moving. A purchase that
-  // stays in the unsettled list needs its cause fixed (no fee breakdown, no
-  // policy or window in force), not another run.
+  @Post('settle')
+  @CheckPolicies()
+  @ApiOperation({
+    summary: "Settle the selected purchases' merchants now",
+    description:
+      'Queues a settlement run due now for each merchant and payment method ' +
+      'with a selected purchase that is due under its policy; the settlement ' +
+      'service claims it within about 2 minutes. The policy still decides: a ' +
+      'purchase it does not release yet stays unsettled, and comes back as ' +
+      'NOT_DUE_YET with its releaseAt. Each selected purchase is answered ' +
+      'with its outcome, in the order sent.',
+  })
+  @ApiOkResponse({ type: ResponseDto })
+  async settle(
+    @CurrentAuthInfo() authInfo: AuthInfoDto,
+    @Body() dto: SettleUnsettledDto,
+  ): Promise<ResponseDto<SettleResultDto>> {
+    const result = await this.settlementService.settle(authInfo, dto);
+    return new ResponseDto({
+      // Created when a run was added; a request that only met runs already
+      // waiting, or nothing due, created nothing.
+      status: result.runs.some((run) => !run.alreadyQueued)
+        ? ResponseStatus.CREATED
+        : ResponseStatus.SUCCESS,
+      message: settleMessage(result),
+      data: result,
+    });
+  }
+}
+
+/** One line for the toast: what will settle, and what won't. */
+export function settleMessage(result: SettleResultDto): string {
+  const count = (outcome: SettlePurchaseOutcome) =>
+    result.purchases.filter((row) => row.outcome === outcome).length;
+  const plural = (n: number, word: string) =>
+    `${n} ${word}${n === 1 ? '' : 's'}`;
+
+  const due = count(SettlePurchaseOutcome.DUE);
+  const parts: string[] = [];
+  if (due > 0) {
+    const queued = result.runs.filter((run) => !run.alreadyQueued).length;
+    const waiting = result.runs.length - queued;
+    const runs = [
+      queued > 0 ? `${plural(queued, 'run')} queued` : null,
+      waiting > 0 ? `${plural(waiting, 'run')} already waiting` : null,
+    ]
+      .filter(Boolean)
+      .join(', ');
+    parts.push(
+      `${plural(due, 'purchase')} will settle within about 2 minutes (${runs}).`,
+    );
+  } else {
+    parts.push('Nothing is due to settle, so no run was queued.');
+  }
+
+  const rest: [SettlePurchaseOutcome, string][] = [
+    [SettlePurchaseOutcome.NOT_DUE_YET, 'not due yet under its policy'],
+    [SettlePurchaseOutcome.ALREADY_SETTLED, 'already settled'],
+    [SettlePurchaseOutcome.NOT_SETTLEABLE, "can't be settled"],
+    [SettlePurchaseOutcome.NOT_FOUND, 'not found'],
+  ];
+  for (const [outcome, words] of rest) {
+    const n = count(outcome);
+    if (n > 0) parts.push(`${n} ${words}.`);
+  }
+  return parts.join(' ');
 }

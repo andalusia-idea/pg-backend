@@ -12,6 +12,10 @@ import {
   Min,
 } from 'class-validator';
 import { DtoHelper } from '../../../shared/helper';
+import {
+  AppliedCallbackDto,
+  MerchantNotificationOutcomeDto,
+} from '../../transaction-shared/dto/resend-callback.dto';
 import { DisbursementTransactionDto } from './disbursement-transaction.dto';
 
 /** The two outcomes an admin can record for a stuck payout. */
@@ -72,19 +76,8 @@ export class ResolveDisbursementDto {
   evidence?: string | null;
 }
 
-/** Whether the merchant heard about the resolved payout. */
-export class MerchantNotificationOutcomeDto {
-  constructor(data: MerchantNotificationOutcomeDto) {
-    DtoHelper.assign(this, data);
-  }
-
-  @ApiProperty()
-  delivered: boolean;
-
-  /** Why not, when it was not delivered; null when it was. */
-  @ApiProperty({ type: String, nullable: true })
-  detail: string | null;
-}
+// Shared with resend-callback (B9), which reports the same thing.
+export { MerchantNotificationOutcomeDto } from '../../transaction-shared/dto/resend-callback.dto';
 
 /** What `POST transactions/disbursement/resolve` answers. */
 export class ResolveDisbursementResultDto {
@@ -114,4 +107,22 @@ export class StuckDisbursementQueryDto {
   @Min(1)
   @Max(24 * 365)
   olderThanHours?: number;
+}
+
+/** What `POST transactions/disbursement/resend-callback` answers (B9). */
+export class ResendDisbursementCallbackResultDto {
+  constructor(data: ResendDisbursementCallbackResultDto) {
+    DtoHelper.assign(this, data);
+  }
+
+  /** The payout as it is now, the same shape as the listing's rows. */
+  @ApiProperty({ type: DisbursementTransactionDto })
+  disbursement: DisbursementTransactionDto;
+
+  /** The stored callback that was re-applied. */
+  @ApiProperty({ type: AppliedCallbackDto })
+  callback: AppliedCallbackDto;
+
+  @ApiProperty({ type: MerchantNotificationOutcomeDto })
+  merchantNotification: MerchantNotificationOutcomeDto;
 }
