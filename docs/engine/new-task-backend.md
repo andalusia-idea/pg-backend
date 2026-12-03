@@ -1,6 +1,6 @@
 # Backend Tasks for a Complete Dashboard Integration
 
-**As of:** 2026-12-03 · **Backend:** `pg-backend` `8499c22`, plus item 8 of the Suggested order (B30's items with no decision in them) · **Frontend:** `PG-Dashboard` `9d15eaf` (B11, B8 and B9 checked against `c570928`)
+**As of:** 2026-12-03 · **Backend:** `pg-backend` `95e05bf`, plus item 9 of the Suggested order (B18) · **Frontend:** `PG-Dashboard` `9d15eaf` (B11, B8 and B9 checked against `c570928`)
 
 **Progress:**
 - **Done 2026-11-30:** B1–B7, checked against frontend `9d15eaf`. B7 is done for `MANUAL` approval; `API` approval became a task of its own, B31.
@@ -29,7 +29,8 @@
   - `GET merchant/:merchantId/interval` removed;
   - the callback comments brought up to date, and `askRetry` removed.
 
-  Run against a real Postgres (PGlite, every migration), 9 of 9 checks. B30 stays open for its items that need a decision. Not yet committed when this was written.
+  Run against a real Postgres (PGlite, every migration), 9 of 9 checks. B30 stays open for its items that need a decision. Committed in `c6af9cf`, with its docs in `95e05bf`.
+- **Done 2026-12-03:** B18, settlement run and batch history: `GET settlement/runs`, `GET settlement/runs/stuck` and `GET settlement/runs/:runId/batches`, SUPER_ADMIN and ADMIN only, and an optional `batchId` on `GET settlement/settled`. Run against a real Postgres (PGlite, every migration), with `apps/settlement`'s real runner, sweeper and settlement writing the rows, 15 of 15 checks. The shapes are a proposal until the frontend builds a screen. Not yet committed when this was written.
 - **Committed and pushed:** B1–B3 in `9201475`, B4–B7 in `ca09b82`.
 - **Re-checked after the push (2026-11-30), backend `19af703` against frontend `9d15eaf`:**
   - every frontend call was matched again, with the same result as the Summary below;
@@ -38,7 +39,7 @@
 - **Verified live, 2026-11-30:** B4–B7 ran against a real database (a throwaway copy built from every migration and the dev seeds). 61 of 61 checks passed, including two approvals at the same instant, and 30 existing routes still answer. The full list is in `dashboard-migration.md`'s 2026-11-30 (second change) block.
 - **Deferred:** B13, file upload, as decided on 2026-11-30.
 - **Not compared yet:** the frontend's three commits after `9d15eaf` (`59fbea8`, `27435c2`, `c570928`). By their messages they answer its To do #1–#3: the D21 withdrawal body, the top-up `nominal` as a string, and PENDING-only top-up buttons. The next comparison checks them.
-- **Remaining:** 15 of the 31 tasks are open.
+- **Remaining:** 14 of the 31 tasks are open.
 
 Each finished task has a ✅ block under its heading with what was built and where it differs from the plan.
 
@@ -66,7 +67,7 @@ The full call-by-call matrix is in [Appendix A](#appendix-a--every-frontend-call
 | ✅ Route exists and works | 57 | Shape checked in earlier passes (`dashboard-migration.md` §2); 6 of them since 2026-11-30 (B4–B7), and 4 since 2026-12-01 (B11, and B9's two notify-merchants) |
 | 🟡 Route exists but is not built | 2 | `refresh-status` on purchases and disbursements: 422 `NOT_IMPLEMENTED` until B10 |
 | ❌ No route at all | 7 | 404 today. Four are reconciliation, out of dashboard scope per D5. Three were removed on 2026-12-01: B8's settle and B9's two resend-callbacks, whose buttons the frontend removes |
-| Backend route nothing calls | 6 | B12's and B10's two routes each, until the frontend builds their screens; and B24's `GET super-admin/provider-names` and B17's `GET permissions/me`, until the frontend switches to them. The leftover `GET merchant/:merchantId/interval` was removed in B30 |
+| Backend route nothing calls | 9 | B12's and B10's two routes each, and B18's three, until the frontend builds their screens; and B24's `GET super-admin/provider-names` and B17's `GET permissions/me`, until the frontend switches to them. The leftover `GET merchant/:merchantId/interval` was removed in B30 |
 
 **Done 2026-11-30, the three P0s:**
 - **B1:** every read is limited to the caller. A MERCHANT sees itself, an AGENT itself and its merchants; anyone else's id is a 403.
@@ -98,6 +99,8 @@ The full call-by-call matrix is in [Appendix A](#appendix-a--every-frontend-call
 
 **Done 2026-12-03, B30's small fixes (item 8):** a merchant fee or shareholder change now reaches `apps/config`'s fee calculation at once instead of up to 6 hours later, Nobu's token is shared under one key, and the dev seed, comments and docs say what the code does.
 
+**Done 2026-12-03, settlement run and batch history (B18):** an admin can see every settlement run, its batches and their purchases, and a stuck view flags the runs that need a person. It catches the retry cycle of finding 10h, which the documented checks missed for days.
+
 The biggest gaps left, in order:
 
 1. **A stuck payout can be resolved by hand, but not checked with its provider (B10 item 1, P1).** The admin asks the provider outside the system, then resolves. Refresh Status, for purchases and payouts, still answers 422: it waits on how the dashboard reaches the provider calls (Open decisions, question 1).
@@ -126,7 +129,7 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 | B15 | Settlement: resolve a provider per run before a second QRIS provider goes live | P1 | Settlement correctness | Open |
 | B16 | Finish SBI and NOBU before they can be activated | P1 | New providers | Open |
 | B17 | Split `GET permissions` into management and "mine" (D8) | P2 | Contract | ✅ Done 2026-12-03 (`/me` built; `GET permissions` turns admin-only after the frontend switches) |
-| B18 | Settlement run/batch history read endpoints | P2 | Missing feature | Open |
+| B18 | Settlement run/batch history read endpoints | P2 | Missing feature | ✅ Done 2026-12-03 (shapes proposed; no frontend screen yet) |
 | B19 | Excel export (Step 13) and statement comparison (Step 14) | P2 | Missing feature | Open |
 | B20 | Reconciliation app (D5): the four calls the frontend makes | P2 | Out of dashboard scope | Open |
 | B21 | Merchant-scoped read of its own settlement terms (D33 question 1) | P2 | Decision + route | Open |
@@ -223,7 +226,7 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 | `balance/aggregate/internal`, `/merchant`, `/agent` | SUPER_ADMIN, ADMIN (`BALANCE_AGGREGATE_ROLES`) |
 | `balance/adjustment`, POST and GET (B12) | SUPER_ADMIN, ADMIN (`BALANCE_ADJUSTMENT_ROLES`, named apart so widening the readers of totals never widens who may change them) |
 | `transactions/*` list routes | all four, scoped (`DASHBOARD_ROLES`) |
-| `transactions/*/refresh-status`, `/notify-merchant`, `transactions/disbursement/resolve` and `/stuck` (B10), `transactions/topup/approve`, `/reject`, `transactions/withdraw/approve`, `/reject`, `settlement/*` (`resend-callback` and `settlement/settle` removed in B8–B9) | SUPER_ADMIN, ADMIN (`TRANSACTION_OPERATOR_ROLES`). Top-up approve and reject since B5 |
+| `transactions/*/refresh-status`, `/notify-merchant`, `transactions/disbursement/resolve` and `/stuck` (B10), `transactions/topup/approve`, `/reject`, `transactions/withdraw/approve`, `/reject`, `settlement/*`, including `runs`, `runs/stuck` and `runs/:runId/batches` (B18) (`resend-callback` and `settlement/settle` removed in B8–B9) | SUPER_ADMIN, ADMIN (`TRANSACTION_OPERATOR_ROLES`). Top-up approve and reject since B5 |
 | `transactions/topup` (create, B4) | MERCHANT (`TOPUP_REQUESTER_ROLES`), holder from the token. Decided with B4: no agent top-ups, and no admin creating one on a merchant's behalf |
 | `transactions/withdraw` (create, B6) | MERCHANT, AGENT (`WITHDRAW_REQUESTER_ROLES`), holder from the token. No admin creating one on someone's behalf |
 | `common/div`, `permissions`, `permissions/:id`, `permissions/me` (B17), `user/profile` (GET, and PATCH since B11), `user/change-password` (B11) | all four (`DASHBOARD_ROLES`; keeps machine principals out). See B17 for `permissions` |
@@ -706,6 +709,37 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 
 ### B18. Settlement run/batch history read endpoints
 
+> **✅ Done 2026-12-03.** The shapes are a proposal: the frontend has no screen yet, and the contract in `dashboard-migration.md`'s 2026-12-03 (third change) block is open to change until it builds one.
+>
+> - **What was built**, in `modules/settlement` (`settlement.controller.ts`, `settlement.service.ts`, `dto/settlement-run.dto.ts`), all `TRANSACTION_OPERATOR_ROLES`:
+>   - `GET settlement/runs`: filters for merchant, status, method (or `*`) and a `dueAt` range, newest boundary first;
+>   - `GET settlement/runs/stuck`: the runs that need a person, oldest boundary first;
+>   - `GET settlement/runs/:runId/batches`: one run's batches, 404 for an unknown run;
+>   - `batchId` on `GET settlement/settled`: one batch's purchases.
+> - **A run** carries status, `dueAt`, `attempts`, `claimedBy`, the timestamps and `failureReason`, with `batchCount` and the batches' summed totals, read once per page with a `groupBy`. **A batch** carries its count, totals, `sweptFrom` / `sweptTo` and `postedAt`.
+> - **`attention`** on every run, by one rule:
+>   - `FAILED`;
+>   - `RETRIED`: claimed more than once, `RUNNING` with `attempts` over 1 or `PENDING` with any;
+>   - `LEASE_EXPIRED`: `RUNNING` on its first attempt past the 15-minute lease, which means the sweeper isn't running;
+>   - `OVERDUE`: `PENDING`, never claimed, an hour past `dueAt`, which means the runner isn't running.
+>
+>   The stuck view is every run with one of these. It folds in the documented "Is anything stuck?" query, and adds the attempt count that would have caught 10h.
+> - **The notes from the plan, as built:**
+>   - the run DTO says not to compute durations (10c);
+>   - `batchCount` is counted, never read off ids (10f);
+>   - the batch DTO states the 100-purchase cap and the 500 before `f562a5a`;
+>   - `attempts > 1` is the `RETRIED` rule (10g, 10h).
+> - **`apps/settlement`:** the sweeper's `STALE_AFTER_MINUTES` and `MAX_ATTEMPTS` moved into `settlement-run.constant.ts`, which the dashboard imports, so the stuck view and the sweeper can't disagree. The lease comment's stale "500 purchases per batch" is corrected.
+> - **Differences from the plan:**
+>   - **`LEASE_EXPIRED` and `OVERDUE` were added,** so the stuck view replaces the documented query rather than sitting beside it.
+>   - **`batchId` on `settlement/settled` was added,** for a batch's purchases.
+>   - **`FAILED` runs stay in the stuck view for good.** What should end that is Open decisions question 27.
+>   - **A first failed attempt is flagged only once the sweeper returns it,** 15 to 20 minutes later. Its `failureReason` shows on the full list at once.
+> - **Tests:** `settlement-runs.spec.ts`, 19 tests. Live against PGlite, 15 of 15:
+>   - `apps/settlement`'s real runner and settlement settled 150 purchases into batches of 100 and 50, and the dashboard read them to the cent, id gap included;
+>   - the real runner and sweeper took a failing run through 10h's cycle: `RETRIED` twice, while the documented query missed it, then `FAILED`;
+>   - over HTTP with the app's pipe, filters, interceptors and role guard: 200, 404, 422, and 403 for a MERCHANT.
+
 - `SettlementRun` / `SettlementBatch` exist and are written by `apps/settlement`, but `apps/dashboard` has no read for either.
 - Suggested reads:
   - runs per merchant, with status, `dueAt`, `attempts`, `claimedBy`, batches and totals;
@@ -903,7 +937,7 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 6. ✅ **B10, the manual half — done 2026-12-02.** `POST transactions/disbursement/resolve` and `GET transactions/disbursement/stuck`. The payout movement builders are shared through `libs/balance`, and the payout callback's write is conditional on PENDING. Item 1 and refresh-status still wait for Open decisions question 1.
 7. ✅ **Small routes and guards — done 2026-12-03.** B26's fan-out covers purchase methods only, B25 refuses retiring a provider with windows in force or upcoming, and B24's `GET super-admin/provider-names` and B17's `GET permissions/me` exist. `GET permissions` turns admin-only once the frontend has switched to `/me`.
 8. ✅ **B30's items with no decision in them — done 2026-12-03,** with B9's two notes. The fee cache is dropped after the commit, Nobu's token is read under one key, the interval route is gone, and the seed, comments and docs say what the code does. The rest of B30 waits on Open decisions.
-9. **B18, settlement run and batch history reads.** Read-only, with the shapes suggested under its heading. Agree them with the frontend, which has no screen yet.
+9. ✅ **B18 — done 2026-12-03.** `GET settlement/runs`, `/runs/stuck` and `/runs/:runId/batches`, and `batchId` on `GET settlement/settled`. The stuck view flags failed, retried, lease-expired and overdue runs. The shapes are a proposal until the frontend builds a screen.
 10. **B14, built for review.** Latent today. Of its two options, build the smaller one: a `'*'` run skips methods that have their own in-force policy. It changes what the settlement engine claims, so hold it for the backend dev's review before it reaches `main`.
 
 **Everything else waits for an answer.** The questions are in [Open decisions](#open-decisions), below.
@@ -916,7 +950,7 @@ Each time a task lands, record it in `dashboard-migration.md` (§2 row status, a
 
 ## Open decisions
 
-**As of 2026-12-03.** Every open task appears either in the Suggested order (items 9 and 10) or here. B30 is split item by item.
+**As of 2026-12-03.** Every open task appears either in the Suggested order (item 10) or here. B30 is split item by item.
 
 Part 1 is the questions to answer; part 2 is what is being built without an answer, in case anything there should change first.
 
@@ -950,6 +984,7 @@ Part 1 is the questions to answer; part 2 is what is being built without an answ
 | 24 | B29 | A partner | Its holiday rules, before `businessDaysOnly` can be built |
 | 25 | B15 | Nobody; it waits for B16 | Only matters once a second QRIS provider can carry money |
 | 26 | B30: `BASE_FEE_READ_ROLES` | The frontend | Drop MERCHANT once the merchant config page loads `fee/config` for admins only. Nothing to decide; listed so it isn't lost |
+| 27 | B18 | Backend dev, with the frontend | A `FAILED` run stays in the stuck view for good. A later `DONE` run of the same policy has already claimed what it left, so what should end its place there: hide it once such a run exists, an acknowledge or reset action, or nothing? The sweeper's message suggests a manual reset to `PENDING`, which today only SQL can do |
 
 **Part 2: being built without an answer, unless one of these should change**
 
@@ -964,12 +999,13 @@ Part 1 is the questions to answer; part 2 is what is being built without an answ
 | B17 (built 2026-12-03) | `GET permissions/me` first, leaving out rows with no role. `GET permissions` becomes admin-only only after the frontend switches | `apps/dashboard` |
 | B30: fee cache (built 2026-12-03) | Every row of a fee or shareholder batch, deletes included, drops its Redis entry after the commit, and none if the batch fails | `apps/dashboard`, read by `apps/config` |
 | B30: Nobu token (built 2026-12-03) | Nobu's token is cached under `NOBU`, not `SBI` | `apps/transaction` |
+| B18 (built 2026-12-03) | Admins only. `attention` as `FAILED`, `RETRIED`, `LEASE_EXPIRED` or `OVERDUE`, with the sweeper's own thresholds and the documented query's hour; the stuck view keeps `FAILED` runs. A batch's purchases through `batchId` on `settlement/settled`. Read from the replica | `apps/dashboard`, `apps/settlement` (constants only) |
 
 ---
 
 ## Appendix A — every frontend call against the backend
 
-Generated from `src/api/*.ts` (frontend) and `apps/dashboard/src/**/*.controller.ts` (backend) at the commits above. The `@Roles` column was regenerated from the code on 2026-11-30, after B1–B3. The handler locations, roles and statuses were regenerated again after B4–B7, the same day, and the five `user/*` rows after B11, on 2026-12-01. The settlement and purchase/disbursement rows were regenerated after B8–B9, the same day, and the `permissions` and `super-admin/*` handler lines after item 7, on 2026-12-03, and the `merchant/*` config lines after item 8, the same day. It names the role list the handler or its controller declares (a handler's own list wins); the lists' members are in B2's table and `auth/auth.constant.ts`. Before B1–B3, every route below except `super-admin/*`, the two registrations and settlement-policy was open to any logged-in user. Excluded: the frontend's own mock (`home/line`, `home/pie`, `notifications`, see B28) and the external region API (`emsifa.com/api-wilayah-indonesia`, called from the browser).
+Generated from `src/api/*.ts` (frontend) and `apps/dashboard/src/**/*.controller.ts` (backend) at the commits above. The `@Roles` column was regenerated from the code on 2026-11-30, after B1–B3. The handler locations, roles and statuses were regenerated again after B4–B7, the same day, and the five `user/*` rows after B11, on 2026-12-01. The settlement and purchase/disbursement rows were regenerated after B8–B9, the same day, and the `permissions` and `super-admin/*` handler lines after item 7, on 2026-12-03, the `merchant/*` config lines after item 8, and the `settlement/*` lines after B18, all the same day. It names the role list the handler or its controller declares (a handler's own list wins); the lists' members are in B2's table and `auth/auth.constant.ts`. Before B1–B3, every route below except `super-admin/*`, the two registrations and settlement-policy was open to any logged-in user. Excluded: the frontend's own mock (`home/line`, `home/pie`, `notifications`, see B28) and the external region API (`emsifa.com/api-wilayah-indonesia`, called from the browser).
 
 | # | Method | Path | Frontend caller | Backend handler | `@Roles` (2026-11-30) | Status |
 |---|---|---|---|---|---|---|
@@ -1007,8 +1043,8 @@ Generated from `src/api/*.ts` (frontend) and `apps/dashboard/src/**/*.controller
 | 32 | GET | `reconciliation/recon` | `src/api/reconciliation.api.ts:14` | — | — | ❌ Missing, out of dashboard scope (B20) |
 | 33 | GET | `reconciliation/unrecon` | `src/api/reconciliation.api.ts:28` | — | — | ❌ Missing, out of dashboard scope (B20) |
 | 34 | POST | `settlement/settle` | `src/api/settlement.api.ts:36` | — | — | ❌ Removed (B8, 2026-12-01). The frontend removes its buttons |
-| 35 | GET | `settlement/settled` | `src/api/settlement.api.ts:30` | `findAllSettled` (`modules/settlement/settlement.controller.ts:24`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists |
-| 36 | GET | `settlement/unsettled` | `src/api/settlement.api.ts:13` | `findAllUnsettled` (`modules/settlement/settlement.controller.ts:35`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists |
+| 35 | GET | `settlement/settled` | `src/api/settlement.api.ts:30` | `findAllSettled` (`modules/settlement/settlement.controller.ts:33`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists |
+| 36 | GET | `settlement/unsettled` | `src/api/settlement.api.ts:13` | `findAllUnsettled` (`modules/settlement/settlement.controller.ts:44`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists |
 | 37 | GET | `super-admin/base-fee` | `src/api/super-admin.api.ts:42` | `findAllBaseFee` (`super-admin/super-admin.controller.ts:60`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
 | 38 | POST | `super-admin/base-fee` | `src/api/super-admin.api.ts:47` | `upsertBaseFee` (`super-admin/super-admin.controller.ts:49`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
 | 39 | GET | `super-admin/provider` | `src/api/super-admin.api.ts:27` | `findAllProvider` (`super-admin/super-admin.controller.ts:113`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
@@ -1040,6 +1076,6 @@ Generated from `src/api/*.ts` (frontend) and `apps/dashboard/src/**/*.controller
 | 65 | GET | `user/profile` | `src/api/user.api.ts:6` | `profile` (`modules/user/user.controller.ts:36`) | `DASHBOARD_ROLES` | ✅ Exists |
 | 66 | PATCH | `user/profile` | `src/api/user.api.ts:15` | `updateProfile` (`modules/user/user.controller.ts:49`) | `DASHBOARD_ROLES` | ✅ Exists (B11) |
 
-**Backend route nothing calls:** since B12, `POST` and `GET balance/adjustment` (`modules/balance/balance.controller.ts:98`, `:113`), and since B10 `GET transactions/disbursement/stuck` and `POST transactions/disbursement/resolve` (`modules/disbursement/disbursement.controller.ts:110`, `:128`), until the frontend builds their screens. Since item 7, also `GET super-admin/provider-names` (`super-admin/super-admin.controller.ts:126`, B24) and `GET permissions/me` (`modules/permission/permission.controller.ts:46`, B17), until the frontend switches to them. `GET merchant/:merchantId/interval`, the leftover, was removed in B30 (2026-12-03). `GET app` and `GET health` are infrastructure.
+**Backend route nothing calls:** since B12, `POST` and `GET balance/adjustment` (`modules/balance/balance.controller.ts:98`, `:113`), and since B10 `GET transactions/disbursement/stuck` and `POST transactions/disbursement/resolve` (`modules/disbursement/disbursement.controller.ts:110`, `:128`), until the frontend builds their screens. Since item 7, also `GET super-admin/provider-names` (`super-admin/super-admin.controller.ts:126`, B24) and `GET permissions/me` (`modules/permission/permission.controller.ts:46`, B17), until the frontend switches to them. Since B18, also `GET settlement/runs`, `/runs/stuck` and `/runs/:runId/batches` (`modules/settlement/settlement.controller.ts:55`, `:73`, `:90`), until the frontend builds their screens. `GET merchant/:merchantId/interval`, the leftover, was removed in B30 (2026-12-03). `GET app` and `GET health` are infrastructure.
 
 Backend handler paths are relative to `apps/dashboard/src/`.
