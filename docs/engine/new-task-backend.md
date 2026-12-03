@@ -1,6 +1,6 @@
 # Backend Tasks for a Complete Dashboard Integration
 
-**As of:** 2026-12-03 · **Backend:** `pg-backend` `7adfb03`, plus item 10 of the Suggested order (B14, on branch `b14-review` for review) · **Frontend:** `PG-Dashboard` `9d15eaf` (B11, B8 and B9 checked against `c570928`)
+**As of:** 2026-12-03 · **Backend:** `pg-backend` `fdea571` (`dev`, pushed; `main` last took `dev` on 2026-10-28) · **Frontend:** `PG-Dashboard` `c570928`, compared in full on 2026-12-03
 
 **Progress:**
 - **Done 2026-11-30:** B1–B7, checked against frontend `9d15eaf`. B7 is done for `MANUAL` approval; `API` approval became a task of its own, B31.
@@ -31,7 +31,7 @@
 
   Run against a real Postgres (PGlite, every migration), 9 of 9 checks. B30 stays open for its items that need a decision. Committed in `c6af9cf`, with its docs in `95e05bf`.
 - **Done 2026-12-03:** B18, settlement run and batch history: `GET settlement/runs`, `GET settlement/runs/stuck` and `GET settlement/runs/:runId/batches`, SUPER_ADMIN and ADMIN only, and an optional `batchId` on `GET settlement/settled`. Run against a real Postgres (PGlite, every migration), with `apps/settlement`'s real runner, sweeper and settlement writing the rows, 15 of 15 checks. The shapes are a proposal until the frontend builds a screen. Committed in `057e921`, with its docs in `7adfb03`.
-- **Built 2026-12-03, held for review:** B14, item 10 of the Suggested order. A `'*'` run now skips the methods its merchant has a policy of their own for, so a method's own policy always wins (D34). It changes what the settlement engine claims, so it sits on its own branch, `b14-review`, and is not in `dev` or `main` until the backend dev reviews it. Run against a real Postgres (PGlite, every migration) with the real runner and engine, 9 of 9 checks, including the engine as it was paying QRIS two days early on the same data.
+- **Built 2026-12-03, held for review:** B14, item 10 of the Suggested order. A `'*'` run now skips the methods its merchant has a policy of their own for, so a method's own policy always wins (D34). It changes what the settlement engine claims, so the backend dev reviews it before it reaches `main`. It is committed on `dev` as `636a870`, with its docs in `fdea571`, both pushed; it is not in `main` yet. Run against a real Postgres (PGlite, every migration) with the real runner and engine, 9 of 9 checks, including the engine as it was paying QRIS two days early on the same data.
 - **Committed and pushed:** B1–B3 in `9201475`, B4–B7 in `ca09b82`.
 - **Re-checked after the push (2026-11-30), backend `19af703` against frontend `9d15eaf`:**
   - every frontend call was matched again, with the same result as the Summary below;
@@ -39,7 +39,16 @@
   - B9 and B11 have new frontend notes below.
 - **Verified live, 2026-11-30:** B4–B7 ran against a real database (a throwaway copy built from every migration and the dev seeds). 61 of 61 checks passed, including two approvals at the same instant, and 30 existing routes still answer. The full list is in `dashboard-migration.md`'s 2026-11-30 (second change) block.
 - **Deferred:** B13, file upload, as decided on 2026-11-30.
-- **Not compared yet:** the frontend's three commits after `9d15eaf` (`59fbea8`, `27435c2`, `c570928`). By their messages they answer its To do #1–#3: the D21 withdrawal body, the top-up `nominal` as a string, and PENDING-only top-up buttons. The next comparison checks them.
+- **Compared 2026-12-03, after the push:** backend `fdea571` against frontend `c570928`. The full write-up is `dashboard-migration.md`'s 2026-12-03 post-push comparison block, and `PG-Dashboard`'s `new-task.md` was rewritten from it.
+  - **The frontend's three commits after `9d15eaf` are right:** the D21 withdrawal body (`59fbea8`), the top-up `nominal` as a string (`27435c2`), and PENDING-only top-up buttons (`c570928`).
+  - **Every frontend call matched again,** with the same result as the Summary below.
+  - **The frontend hasn't picked up anything built since B4–B7.** Its tracker lists what each change asks of it:
+    - To do #1 for B8–B9's buttons;
+    - To do #3 for B11's 16-character minimum;
+    - To do #4 and #5 for B24 and B17;
+    - new screens N1–N3 for B12, B10 and B18.
+  - **D35 is settled:** its last two frontend items were fixed before 2026-11-30 and checked now.
+  - **B14 is on `dev`, not on the `b14-review` branch the earlier docs named.** It reaches `main` with the next `dev` → `main` merge, which also carries B1–B18, so it is reviewed before that merge.
 - **Remaining:** 14 of the 31 tasks are open, B14 among them until it is reviewed and merged.
 
 Each finished task has a ✅ block under its heading with what was built and where it differs from the plan.
@@ -102,7 +111,7 @@ The full call-by-call matrix is in [Appendix A](#appendix-a--every-frontend-call
 
 **Done 2026-12-03, settlement run and batch history (B18):** an admin can see every settlement run, its batches and their purchases, and a stuck view flags the runs that need a person. It catches the retry cycle of finding 10h, which the documented checks missed for days.
 
-**Built 2026-12-03, held for review (B14):** a merchant's default `'*'` policy no longer settles a method that has its own policy, so a QRIS delay can't be overtaken by an `INSTANT` default. It waits on branch `b14-review` for the backend dev.
+**Built 2026-12-03, held for review (B14):** a merchant's default `'*'` policy no longer settles a method that has its own policy, so a QRIS delay can't be overtaken by an `INSTANT` default. It is on `dev` (`636a870`) and waits for the backend dev's review before `dev` is merged to `main`.
 
 The biggest gaps left, in order:
 
@@ -128,7 +137,7 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 | B11 | `POST user/change-password` and `PATCH user/profile` (D36) | P1 | Missing route | ✅ Done 2026-12-01 |
 | B12 | Manual balance adjustment (D22, Step 12) | P1 | Missing feature | ✅ Done 2026-12-02 |
 | B13 | File upload and storage for merchant documents and top-up receipts | P1 | Missing feature | ⏸ Deferred (future release) |
-| B14 | Settlement: honour a method's own policy under a non-`FOLLOW_UPSTREAM` `'*'` (D34) | P1 | Settlement correctness | Built 2026-12-03, held for review on branch `b14-review` |
+| B14 | Settlement: honour a method's own policy under a non-`FOLLOW_UPSTREAM` `'*'` (D34) | P1 | Settlement correctness | Built 2026-12-03, on `dev` (`636a870`), held for review before `main` |
 | B15 | Settlement: resolve a provider per run before a second QRIS provider goes live | P1 | Settlement correctness | Open |
 | B16 | Finish SBI and NOBU before they can be activated | P1 | New providers | Open |
 | B17 | Split `GET permissions` into management and "mine" (D8) | P2 | Contract | ✅ Done 2026-12-03 (`/me` built; `GET permissions` turns admin-only after the frontend switches) |
@@ -661,7 +670,7 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 
 ### B14. Settlement: honour a method's own policy under a non-`FOLLOW_UPSTREAM` `'*'` policy (D34)
 
-> **🔍 Built 2026-12-03, held for the backend dev's review.** It changes what the settlement engine claims, so it sits on branch `b14-review`; `dev` and `main` don't have it until it is reviewed and merged.
+> **🔍 Built 2026-12-03, held for the backend dev's review.** It changes what the settlement engine claims. It is committed on `dev` as `636a870` and pushed, but is not in `main`: review it before the next `dev` → `main` merge, or revert `636a870` before that merge if it is turned down.
 >
 > - **The option:** the smaller one. A `'*'` run skips the methods its merchant has a policy of their own for. Fanning every mode out per method was not built.
 > - **What was built**, in `apps/settlement/src/settlement/settlement.service.ts`:
@@ -683,7 +692,7 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 >   - the ledger and batch totals still add up.
 > - **Still to do:**
 >   1. the backend dev reviews it (Open decisions question 3);
->   2. merge `b14-review` into `dev`;
+>   2. if it is accepted, nothing more: it reaches `main` with `dev`. If it is turned down, revert `636a870` before `dev` is merged;
 >   3. once it reaches `main`, tell the frontend to remove `detectOvertakeRisk()` and the banner, and mark D34 settled.
 
 - **Why:** a `'*'` policy in `INSTANT`, `FIXED_DELAY` or `SCHEDULED` gets one run whose claim has no method filter. It settles payments on methods that have their own, later-releasing policy (build-order 10b). Example: a `'*'` INSTANT merchant with a QRIS delay is paid for QRIS within ten minutes.
@@ -728,7 +737,7 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 > - **Unchanged:** `GET permissions` and `GET permissions/:id`, still `DASHBOARD_ROLES`.
 > - **Still to do:**
 >   1. the frontend points `getPermissionByAuthInfo()` at `/me`;
->   2. then `GET permissions` and `/:id` become admin-only. Doing it the other way round leaves every agent and merchant session with no menu.
+>   2. then `GET permissions` and `/:id` become admin-only. Doing it the other way round leaves every agent and merchant session with no menu. Checked 2026-12-03 at frontend `c570928`: the menu's ability store is the only caller. `fetchPermissionAll()` and `fetchPermissionById()` in `src/store/permission.ts` are never called, so the admin-only change breaks nothing else.
 > - **Tests:** `permission.spec.ts`, 10 tests, including all three routes through Nest's router over HTTP. Live against PGlite: each role gets its own rows, and the deleted and unassigned rows go to nobody.
 
 - `GET permissions` returns every permission row to every caller. The frontend uses the same URL both to build the signed-in user's ability (menu) and for "all permissions".
@@ -966,7 +975,7 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 7. ✅ **Small routes and guards — done 2026-12-03.** B26's fan-out covers purchase methods only, B25 refuses retiring a provider with windows in force or upcoming, and B24's `GET super-admin/provider-names` and B17's `GET permissions/me` exist. `GET permissions` turns admin-only once the frontend has switched to `/me`.
 8. ✅ **B30's items with no decision in them — done 2026-12-03,** with B9's two notes. The fee cache is dropped after the commit, Nobu's token is read under one key, the interval route is gone, and the seed, comments and docs say what the code does. The rest of B30 waits on Open decisions.
 9. ✅ **B18 — done 2026-12-03.** `GET settlement/runs`, `/runs/stuck` and `/runs/:runId/batches`, and `batchId` on `GET settlement/settled`. The stuck view flags failed, retried, lease-expired and overdue runs. The shapes are a proposal until the frontend builds a screen.
-10. 🔍 **B14 — built 2026-12-03, held for review on branch `b14-review`.** A `'*'` run skips the methods with a policy of their own. It reaches `dev` and `main` only after the backend dev's review (Open decisions question 3).
+10. 🔍 **B14 — built 2026-12-03, on `dev` (`636a870`), held for review.** A `'*'` run skips the methods with a policy of their own. Review it before `dev` is next merged to `main` (Open decisions question 3).
 
 **All ten items are done, or built and waiting for review (B14).** Everything else waits for an answer. The questions are in [Open decisions](#open-decisions), below.
 
@@ -988,7 +997,7 @@ Part 1 is the questions to answer; part 2 is what is being built without an answ
 |---|---|---|---|
 | 1 | B10 item 1 and refresh-status, B31 | Backend dev | How does the dashboard reach the provider calls in `apps/transaction`? §1 rules out inter-service calls. The ways named so far: an internal endpoint or queue in `apps/transaction`; the provider clients moved into a library; or a request row that `apps/transaction` picks up itself. One answer unblocks all three |
 | 2 | B31 | Backend dev | Which provider pays a withdrawal approved by `API`? The fee was charged at create from the merchant's routed provider, so paying through another changes the real cost |
-| 3 | B14 | Backend dev | Review the fix on branch `b14-review` (built 2026-12-03): a `'*'` run skips methods with their own in-force policy. Merge it, or fan every mode out per method instead, as `FOLLOW_UPSTREAM` does? The diff is one method and one SQL line in `settlement.service.ts`, with its spec |
+| 3 | B14 | Backend dev | Review the fix before `dev` next reaches `main` (built 2026-12-03, `636a870` on `dev`): a `'*'` run skips methods with their own in-force policy. Keep it, or revert `636a870` and fan every mode out per method instead, as `FOLLOW_UPSTREAM` does? The diff is one method and one SQL line in `settlement.service.ts`, with its spec |
 | 4 | Provider callbacks (B9 note) | Backend dev | Since `503a602`, the webhook services trust the callback body, and the IP allowlists are the only gate. Is that the intended design, or should the status re-read come back? Since item 8 (2026-12-03) their comments say what the code does now |
 | 5 | B16 | Backend dev | Until SBI and NOBU are finished, should `POST super-admin/provider` refuse to activate them? Today only the frontend's "not integrated yet" caution stops an admin routing merchants to a provider that can't carry the money. Since B24 the backend reports both as `integrated: false`, so a refusal would be one check against `PROVIDERS_NOT_YET_INTEGRATED` |
 | 6 | B16 | The providers, through the backend dev | SBI: base URL, a live capture to check the signature, callback IPs, the `RC:31` reversal path. NOBU: its payin API |
@@ -1020,7 +1029,7 @@ Part 1 is the questions to answer; part 2 is what is being built without an answ
 |---|---|---|
 | B12 (built 2026-12-02) | Refuse an adjustment that takes a bucket below zero, or that releases what a PENDING payout or withdrawal still holds in RESERVED. A move between buckets is two legs in one request. A second identical adjustment within a minute is a 409. MERCHANT, AGENT and INTERNAL holders, deleted ones included; any bucket, PENDING included; SUPER_ADMIN and ADMIN only; a reason is mandatory, evidence optional | `apps/dashboard` |
 | B10, items 2 and 3 (built 2026-12-02) | Resolve a payout to SUCCESS or FAILED with a mandatory reason, only while it is PENDING and only with a reservation; no minimum age. The reason goes into `metadata.manualResolution`, since `TransactionAudit` has no column for it. The merchant is notified automatically, as the callback does. The payout movement builders moved to `libs/balance`; the payout callback's update is conditional on PENDING, and a callback contradicting a recorded final status is logged as a warning | `apps/dashboard`, `libs/balance`, `apps/transaction` |
-| B14 (built 2026-12-03, branch `b14-review`) | The smaller option: a `'*'` run skips the merchant's methods with a policy in force at the run. Held for review (question 3) | `apps/settlement` |
+| B14 (built 2026-12-03, `636a870` on `dev`) | The smaller option: a `'*'` run skips the merchant's methods with a policy in force at the run. Held for review (question 3) | `apps/settlement` |
 | B26 (built 2026-12-03) | The `'*'` `FOLLOW_UPSTREAM` fan-out covers purchase methods only, from a hand list in `@app/microservice` (`PURCHASE_PAYMENT_METHOD_NAMES`), since settlement can't read `config.PaymentMethod` | `apps/settlement`, `libs/microservice` |
 | B25 (built 2026-12-03) | Retiring a provider is refused while it has in-force or upcoming windows, in the same 422 as the base-fee refusal. An already-retired provider with a live window is told to re-activate, close and retire again | `apps/dashboard` |
 | B24 (built 2026-12-03) | A route, `GET super-admin/provider-names`, rather than a `common/div` value. `INTERNAL` left out; `configured`, `active` and `integrated` per name; the not-integrated list next to the enum in `@app/microservice` | `apps/dashboard`, `libs/microservice` |
@@ -1033,7 +1042,7 @@ Part 1 is the questions to answer; part 2 is what is being built without an answ
 
 ## Appendix A — every frontend call against the backend
 
-Generated from `src/api/*.ts` (frontend) and `apps/dashboard/src/**/*.controller.ts` (backend) at the commits above. The `@Roles` column was regenerated from the code on 2026-11-30, after B1–B3. The handler locations, roles and statuses were regenerated again after B4–B7, the same day, and the five `user/*` rows after B11, on 2026-12-01. The settlement and purchase/disbursement rows were regenerated after B8–B9, the same day, and the `permissions` and `super-admin/*` handler lines after item 7, on 2026-12-03, the `merchant/*` config lines after item 8, and the `settlement/*` lines after B18, all the same day. It names the role list the handler or its controller declares (a handler's own list wins); the lists' members are in B2's table and `auth/auth.constant.ts`. Before B1–B3, every route below except `super-admin/*`, the two registrations and settlement-policy was open to any logged-in user. Excluded: the frontend's own mock (`home/line`, `home/pie`, `notifications`, see B28) and the external region API (`emsifa.com/api-wilayah-indonesia`, called from the browser).
+Generated from `src/api/*.ts` (frontend) and `apps/dashboard/src/**/*.controller.ts` (backend) at the commits above. The `@Roles` column was regenerated from the code on 2026-11-30, after B1–B3. The handler locations, roles and statuses were regenerated again after B4–B7, the same day, and the five `user/*` rows after B11, on 2026-12-01. The settlement and purchase/disbursement rows were regenerated after B8–B9, the same day, and the `permissions` and `super-admin/*` handler lines after item 7, on 2026-12-03, the `merchant/*` config lines after item 8, and the `settlement/*` lines after B18, all the same day. Re-verified against frontend `c570928` after the push (2026-12-03): the same 66 calls, with the same handlers and statuses. It names the role list the handler or its controller declares (a handler's own list wins); the lists' members are in B2's table and `auth/auth.constant.ts`. Before B1–B3, every route below except `super-admin/*`, the two registrations and settlement-policy was open to any logged-in user. Excluded: the frontend's own mock (`home/line`, `home/pie`, `notifications`, see B28) and the external region API (`emsifa.com/api-wilayah-indonesia`, called from the browser).
 
 | # | Method | Path | Frontend caller | Backend handler | `@Roles` (2026-11-30) | Status |
 |---|---|---|---|---|---|---|

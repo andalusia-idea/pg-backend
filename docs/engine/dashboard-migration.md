@@ -6,9 +6,61 @@ Source of truth for "what to migrate" is the frontend's own API client layer at 
 
 ---
 
+## Update — 2026-12-03 post-push comparison (frontend side)
+
+This pass compares backend `fdea571`, pushed to `dev`, with frontend `c570928`. The frontend's tracker, `PG-Dashboard`'s `new-task.md`, was rewritten from it, with the work still to do separated from the work done.
+
+**What was compared:**
+- every frontend call against every `apps/dashboard` route, regenerated from both codebases;
+- the frontend's three commits after `9d15eaf`, checked against B4–B7 for the first time;
+- each backend change since the last comparison (`19af703`), for what it asks of the frontend: B11, B8–B9, B12, B10's manual half, B17/B24/B25/B26, B30's small fixes, B18 and B14;
+- `docs/batch/*.md`: only B14 changed them, in two passages on the `'*'` claim. Nothing new for the frontend.
+
+**The frontend's three commits, checked against the backend:**
+
+| Commit | What | Backend side | Result |
+|---|---|---|---|
+| `59fbea8` | Withdrawal create sends the D21 body | `CreateWithdrawalDto` | ✅ `nominal` as a decimal string, `paymentMethodName`, `bankCode` as the bank's catalogue code, `accountNumber`, an optional `accountHolderName`, no `userId`. A USDT withdrawal sends only `nominal` and `paymentMethodName`, as the DTO requires |
+| `27435c2` | Top-up create sends `nominal` as a string and drops the `"undefined"` receipt | `CreateTopupDto` | ✅ `nominal` as a decimal string, `receiptImage` left out |
+| `c570928` | Top-up Approve and Reject on PENDING rows only | `TopupService` answers 409 for any other status | ✅ SUCCESS, FAILED, EXPIRED and CANCELLED rows show no buttons |
+
+**The API picture is unchanged since B12:** 66 calls. 57 work, 2 answer 422 (rows 43, 46: Refresh Status, until B10's provider check), and 7 have no route (4 reconciliation, rows 42, 45, 48 removed by B8–B9). Nine backend routes have no caller yet: B12's two, B10's two, B18's three, `GET super-admin/provider-names` and `GET permissions/me`.
+
+**What each backend change still needs from the frontend,** at `c570928`:
+
+| Backend change | Frontend today | Frontend task (tracker numbering) |
+|---|---|---|
+| B8–B9 (2026-12-01) | Not done. Settle's buttons and Resend Callback still show, and answer 404; Refresh Status is enabled and answers 422; Notify Merchant shows on every row; the mock answers success to all of them | To do #1 |
+| B11 (2026-12-01) | The forms work. The password minimum is 8 for every role, and the mock accepts any current password | To do #3: 16 for SUPER_ADMIN and ADMIN, and the mock's 422 for a wrong current password |
+| B12 (2026-12-02) | No screen | N1 |
+| B10's manual half (2026-12-02) | No screen | N2 |
+| B17 (2026-12-03) | The menu still builds its ability from `GET permissions` | To do #5. Then `GET permissions` and `/:id` can become admin-only: `fetchPermissionAll()` and `fetchPermissionById()` have no caller, so nothing else depends on them |
+| B24 (2026-12-03) | The hand-kept `ACTIVATABLE_PROVIDER_NAMES` and `PROVIDERS_NOT_YET_INTEGRATED` | To do #4 |
+| B25 (2026-12-03) | The retire confirm already asks admins to close windows first | Nothing required. Optional E, counting upcoming windows, is now cosmetic |
+| B26, B30 (2026-12-03) | The mock still describes `INSTANT` as `immediately on capture` | Optional H, mock only |
+| B18 (2026-12-03) | No screen | N3. The contract is a proposal |
+| B14 (2026-12-03) | The overtake warning is in place | Keep it until B14 reaches `main` (P5) |
+
+Unchanged from the last comparison: "Approve via API" still needs disabling on bank rows (To do #2), and the top-up and withdrawal mock still lacks the 422s, the reject route and the id fix (To do #6).
+
+**D35 is settled.** Its last two frontend items were fixed before the 2026-11-30 comparison but never recorded here, and are checked in the code at `c570928`:
+- SBI and NOBU can be activated, with a "not integrated yet" caution (`dbc21b7`);
+- the overlap banner drops a pair once its overlap has ended (`5bba869`, `overlapHasEnded()`).
+
+**Correction: B14 is on `dev`, not on a branch.** The 2026-12-03 (fourth change) block said B14 would sit on its own branch, `b14-review`. It was committed on `dev` as `636a870` and pushed with `fdea571`; there is no such branch.
+- **Not in `main`:** `main` last took `dev` on 2026-10-28 (`8fe9761`) and is 117 commits behind.
+- **Still held for review:** B14 reaches `main` with the next `dev` → `main` merge, together with everything since 2026-10-28 (B1–B18). So review B14 before that merge, or revert `636a870` first if it is turned down.
+- **Fixed in both docs:** every mention of the branch now says this.
+
+**Also updated with this block:**
+- in this doc: D35 (heading, status, the §5 list, moved from Open to Settled), and B14's branch mentions (the fourth change block, D34, its index row and the §5 list);
+- in `new-task-backend.md`: the header, Progress, B14, B17, the Suggested order, Open decisions and Appendix A.
+
+---
+
 ## Update — 2026-12-03 backend (fourth change): a `'*'` run leaves a method's own policy alone (B14, held for review)
 
-This is item 10 of the Suggested order in [new-task-backend.md](new-task-backend.md), and the backend half of D34. **It is built but held for the backend dev's review:** it changes what the settlement engine claims, so it sits on its own branch, `b14-review`. `dev` and `main` don't have it until it is reviewed and merged.
+This is item 10 of the Suggested order in [new-task-backend.md](new-task-backend.md), and the backend half of D34. **It is built but held for the backend dev's review:** it changes what the settlement engine claims. *(Corrected after the push: it was committed on `dev` as `636a870` and pushed with `fdea571`, not on a branch of its own. It is not in `main` yet, and reaches it with the next `dev` → `main` merge. So review it before that merge, or revert `636a870` first if it is turned down.)*
 
 **Nothing changes for the frontend yet.** Keep the overtake warning on the settlement tab (`detectOvertakeRisk()` and the banner, `d35773d`) until this reaches `main`. Remove it then.
 
@@ -56,7 +108,7 @@ All three rows of D34's table now come out right:
 **For the review:**
 - the diff is `settlement.service.ts` (one method and one SQL line), its spec, and the doc lines above;
 - the question is Open decisions question 3 in `new-task-backend.md`: this option, or fanning every mode out per method;
-- **once merged:** tell the frontend to remove the warning, and mark D34 settled.
+- **once it reaches `main`:** tell the frontend to remove the warning, and mark D34 settled.
 
 **Also updated with this block:**
 - in this doc: D34 and its index row;
@@ -2008,12 +2060,8 @@ Thirty-six entries (D1–D36), each a real defect or ambiguity found while readi
 - **D30** was fixed in `b77c1af`.
 - **D31**, found 2026-11-11 in the handlers that D30's fix rewrote, was fixed the same day (`bd0c56f`). Its side question, whether shareholders can be cleared to none, is still open for the backend; see the end of D31.
 - **D33**, found 2026-11-16, was fixed the same day. Its two side questions (merchant read access, removing a mistaken policy row) are still open for the backend/product; see the end of D33.
-- **D34**, found 2026-11-19 from build-order finding 10b. The frontend half, three small fixes on the settlement-policy tab, was done the same day (`d35773d`) and checked on 2026-11-20. The backend half, the wildcard claim, is built and held for review on branch `b14-review` (B14, 2026-12-03).
-- **D35**, found 2026-11-20 in the Super Admin screens (`e8fc4da`). Its three go-live gaps were fixed the same day (`1b0b039`, `4b60f52`), and the two 2026-11-23 follow-ups were fixed in `72b523f` and `f91ce2c`. Two small frontend items keep it open (2026-11-29):
-  - the provider list is missing `SBI` and `NOBU`;
-  - the overlap banner still counts overlaps that have already ended.
-
-  Nothing in it needs a backend change. A provider-list endpoint would prevent the first from recurring; it exists since 2026-12-03 (`GET super-admin/provider-names`, B24).
+- **D34**, found 2026-11-19 from build-order finding 10b. The frontend half, three small fixes on the settlement-policy tab, was done the same day (`d35773d`) and checked on 2026-11-20. The backend half, the wildcard claim, is built and held for review (B14, 2026-12-03): on `dev` as `636a870`, not yet in `main`.
+- **D35**, found 2026-11-20 in the Super Admin screens (`e8fc4da`), is settled (2026-12-03). Its three go-live gaps were fixed the same day (`1b0b039`, `4b60f52`), the two 2026-11-23 follow-ups in `72b523f` and `f91ce2c`, and the last two items, SBI/NOBU in the list and the ended-overlap banner, in `dbc21b7` and `5bba869`. The provider-list endpoint it suggested exists since 2026-12-03 (`GET super-admin/provider-names`, B24).
 - **D25**'s one caller-side change landed with the same screens (`e8fc4da`), so it is settled.
 - **D22** is settled (2026-12-02). Manual balance adjustment is built (B12): `POST` and `GET balance/adjustment`, admin-only, with a mandatory reason and the history. Its read side and the admin profit view were done earlier.
 - **D36**, added 2026-11-24, is settled (2026-12-01). Both self-service routes are built (B11), with the three 2026-11-29 corrections: a 422 rather than a 401 for a wrong current password, an email check that ignores the caller, and a minimum of 16, which applies to ADMIN as well as SUPER_ADMIN.
@@ -2022,12 +2070,11 @@ Thirty-six entries (D1–D36), each a real defect or ambiguity found while readi
 
 | # | What | Who acts | Why it matters |
 |---|---|---|---|
-| **D34** | Settlement doesn't honour a method's own policy while the merchant's `'*'` policy is `INSTANT`/`FIXED_DELAY`/`SCHEDULED` (build-order 10b), and it settles purchase methods only | **You:** review the wildcard-claim fix on branch `b14-review` (B14, built 2026-12-03: a `'*'` run skips methods with their own policy), and decide whether the policy POST should refuse non-purchase methods (B27). **Frontend:** done (`d35773d`) — the tab warns, offers purchase methods only, and the `INSTANT` hint is fixed; remove the warning once B14 reaches `main` | A `'*'` `INSTANT` merchant with a `QRIS` delay is paid for QRIS within ten minutes: the early payout the design exists to prevent. Latent, because no merchant with that shape has purchases yet |
-| **D35** | The Super Admin screens can bring a partner live in production since `1b0b039`/`4b60f52`, and the retire-order and future-dated-overlap follow-ups are fixed (`72b523f`, `f91ce2c`). Two small items remain (2026-11-29): the provider list lacks `SBI`/`NOBU`, and the overlap banner counts overlaps that have already ended | **Frontend.** Add both names to `ACTIVATABLE_PROVIDER_NAMES`, marked as not yet integrated; drop overlaps whose end has passed. **You, optional:** both built 2026-12-03, `GET super-admin/provider-names` (B24) and the retire refusal (B25) | Neither new provider can be activated from the screen. After a clash is fixed by closing one window, the banner keeps saying the method can't settle |
+| **D34** | Settlement doesn't honour a method's own policy while the merchant's `'*'` policy is `INSTANT`/`FIXED_DELAY`/`SCHEDULED` (build-order 10b), and it settles purchase methods only | **You:** review the wildcard-claim fix before `dev` next reaches `main` (B14, `636a870` on `dev`, built 2026-12-03: a `'*'` run skips methods with their own policy), and decide whether the policy POST should refuse non-purchase methods (B27). **Frontend:** done (`d35773d`) — the tab warns, offers purchase methods only, and the `INSTANT` hint is fixed; remove the warning once B14 reaches `main` | A `'*'` `INSTANT` merchant with a `QRIS` delay is paid for QRIS within ten minutes: the early payout the design exists to prevent. Latent, because no merchant with that shape has purchases yet |
 | **D10** | ~~`prisma migrate` unusable repo-wide~~ — **fixed**; one item remains | **You** | Decide how to baseline: the dev DB has tables (from `db push`) but no migration history |
 | **D8** | `GET permissions` serves two opposite needs from one URL. `GET permissions/me` is built (B17, 2026-12-03) | **Frontend:** point `getPermissionByAuthInfo()` at `/me`. **You, after that:** make `GET permissions` admin-only | Every signed-in user gets the full admin menu client-side. UI-only, not a data breach |
 
-> **D17, D18, D19, D23, D24, and D15 are settled.** D22 is settled too (2026-12-02): its read side and admin profit view were done earlier, and manual adjustment is built (B12). D21 is settled (2026-11-30): withdrawal writes are built, with `API` approval left to B31. D32 and its frontend half D33 are both settled. D34's frontend half is done; its backend half is built and held for review (B14, 2026-12-03). D25 is settled (2026-11-20). D35's go-live gaps and both 2026-11-23 follow-ups are fixed; two small frontend items keep it open (2026-11-29). D3 and D29 are settled (2026-11-30). D36 is settled (2026-12-01): both self-service routes are built (B11).
+> **D17, D18, D19, D23, D24, and D15 are settled.** D22 is settled too (2026-12-02): its read side and admin profit view were done earlier, and manual adjustment is built (B12). D21 is settled (2026-11-30): withdrawal writes are built, with `API` approval left to B31. D32 and its frontend half D33 are both settled. D34's frontend half is done; its backend half is built and held for review (B14, 2026-12-03). D25 is settled (2026-11-20). D35 is settled (2026-12-03): every item is fixed on the frontend. D3 and D29 are settled (2026-11-30). D36 is settled (2026-12-01): both self-service routes are built (B11).
 
 ### Settled — no action needed
 
@@ -2064,6 +2111,7 @@ Thirty-six entries (D1–D36), each a real defect or ambiguity found while readi
 | D3 | Authorization was authentication only: most routes carried no enforced role, and no read was limited to the caller's own data | **Fixed 2026-11-30.** Every dashboard route carries a `@Roles()` list from `auth.constant.ts` (D9), guarded by `auth/roles-coverage.spec.ts`. `CallerScopeService` limits every read: a MERCHANT to itself, an AGENT to itself and its merchants, with a 403 for anyone else's id. `@CheckPolicies()` stays decoration. See the write-up and the 2026-11-30 block |
 | D29 | Dashboard registration hardcoded a shared password, `createAgent` sent the bank name as `bankCode`, and only AGENT could register a merchant | **Fixed on both sides.** The frontend parts landed by 2026-11-24. On 2026-11-30 `MERCHANT_REGISTRAR_ROLES` became `[SUPER_ADMIN, ADMIN]`: an agent now gets a 403, and `registerMerchant` no longer writes a 0% registrar shareholder. See the write-up |
 | D36 | Self-service change-password and edit-profile didn't exist on the backend, while the frontend already called both against its own mock | **Built 2026-12-01 (B11).** `PATCH user/profile` and `POST user/change-password`, on the caller's own account only. A wrong current password is a 422; the email check ignores the caller's own row; SUPER_ADMIN and ADMIN need 16 characters. The frontend's forms work unchanged, and its Optional H raises its rule to 16 for both admin roles. See the write-up and the 2026-12-01 block |
+| D35 | The Super Admin screens couldn't bring a partner live in production: no way to activate a never-configured provider, add a base fee, or enter windows safely | **Fixed on the frontend, in six items** (`1b0b039`, `4b60f52`, `72b523f`, `f91ce2c`, `dbc21b7`, `5bba869`), checked 2026-12-03. The backend added the provider-names endpoint and the retire guard it suggested (B24, B25) |
 
 ---
 
@@ -3824,9 +3872,9 @@ The gaps, all in `src/api/merchant-settlement-policy.api.ts`, `.type.ts`, the ta
 
 ---
 
-### D34 — settlement doesn't honour a method's own policy under a non-`FOLLOW_UPSTREAM` `'*'` policy, and the policy tab offers methods settlement never claims → **backend fix built 2026-12-03, held for review on branch `b14-review` (B14); the frontend fixes are done (`d35773d`, 2026-11-19)**
+### D34 — settlement doesn't honour a method's own policy under a non-`FOLLOW_UPSTREAM` `'*'` policy, and the policy tab offers methods settlement never claims → **backend fix built 2026-12-03, on `dev` (`636a870`) and held for review before it reaches `main` (B14); the frontend fixes are done (`d35773d`, 2026-11-19)**
 
-> **2026-12-03 (B14):** a `'*'` run now skips the methods its merchant has a policy of their own for, in force at the run, so a method's own policy always wins. It is the first fix option below. It sits on branch `b14-review` until the backend dev reviews it; see the 2026-12-03 (fourth change) block. **Frontend:** keep the overtake warning until this reaches `main`, then remove it.
+> **2026-12-03 (B14):** a `'*'` run now skips the methods its merchant has a policy of their own for, in force at the run, so a method's own policy always wins. It is the first fix option below. It is on `dev` as `636a870`, and must be reviewed before `dev` is merged to `main`; see the 2026-12-03 (fourth change) block. **Frontend:** keep the overtake warning until this reaches `main`, then remove it.
 
 Found 2026-11-19, from build-order finding 10b (`9ea132f`), and confirmed in `apps/settlement`. The dashboard API is unchanged. What changes is what a policy row *means*.
 
@@ -3874,7 +3922,7 @@ It is latent: the only UAT merchant with both shapes (merchant 28) has no purcha
 
 **Fix — backend (your call):**
 
-- Make a `'*'` run skip methods that have their own policy in force, or fan every `'*'` mode out per method as `FOLLOW_UPSTREAM` already is. **Built 2026-12-03 (B14), the first option, held for review on branch `b14-review`.**
+- Make a `'*'` run skip methods that have their own policy in force, or fan every `'*'` mode out per method as `FOLLOW_UPSTREAM` already is. **Built 2026-12-03 (B14), the first option, on `dev` (`636a870`) and held for review before it reaches `main`.**
 - Restrict the fan-out to purchase methods. This is 10b's narrow fix, and it also silences the `TRANSFERBANK` error on every tick. ✅ **Done 2026-12-03 (B26):** `runsFor()` fans a `'*'` `FOLLOW_UPSTREAM` policy out over `PURCHASE_PAYMENT_METHOD_NAMES` only. The first item, the wildcard claim itself, is still open (B14).
 - **Question:** should `POST merchant/:merchantId/settlement-policy` refuse a non-purchase `paymentMethodName`? The base-fee POST already checks transaction types.
 
@@ -3882,7 +3930,9 @@ It is latent: the only UAT merchant with both shapes (merchant 28) has no purcha
 
 ---
 
-### D35 — the Super Admin screens can't bring a partner live in production → **items 1–4 fixed on the frontend; two small frontend items open (5, 6)**
+### D35 — the Super Admin screens can't bring a partner live in production → **settled: all six items fixed on the frontend (checked 2026-12-03)**
+
+> **Settled 2026-12-03** (frontend `c570928`, checked against the code): items 5 and 6 were fixed in `dbc21b7` (SBI and NOBU can be activated, with a "not integrated yet" caution) and `5bba869` (the overlap banner drops a pair once its overlap has ended). Both optional backend ideas at the end are built too (B24, B25). The frontend can now read the provider list from `GET super-admin/provider-names` instead of its hand copy (its tracker's To do #4).
 
 > **Status 2026-11-29** (frontend `cdb3dcb`, checked against the code):
 > - items 1 and 2 are fixed (`1b0b039`, `4b60f52`);
