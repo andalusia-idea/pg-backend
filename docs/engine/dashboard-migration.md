@@ -6,6 +6,31 @@ Source of truth for "what to migrate" is the frontend's own API client layer at 
 
 ---
 
+## Update — 2026-12-06 security check of login and sessions (frontend side)
+
+The frontend removed its login form's password pattern on 2026-12-06: it capped passwords at 16 characters, though SUPER_ADMIN and ADMIN need at least 16 (B11), and refused `=`, which the frontend's own generator uses. That raised the question whether anything else stood between a caller and the database, so the login path was read end to end on `dev` (`2baea7a`). Browser checks never protect the API: anyone can post to `/login` directly.
+
+**Sound, nothing to do:**
+- **SQL injection:** `AuthService.validateUser` reads the user through Prisma, which binds values as parameters. No app code builds raw SQL; the only `$queryRawUnsafe` is Terminus's fixed `SELECT 1`.
+- **Query-operator injection:** `passport-local`'s `lookup` returns `null` for an object or array, so `{"email": {"contains": "a"}}` is a 400 "Missing credentials" and never reaches Prisma.
+- **Passwords:** argon2 verifies any string safely, and the body is capped at 100 KB.
+- **Answers and logs:** a wrong email and a wrong password both answer "Invalid email or password"; unknown errors answer a generic 500 (`AllExceptionsFilter`); `secretEquals` compares the provisioning password in constant time; `pino-http` logs method and URL only, and production redacts `authorization`.
+
+**Gaps, now D37 and B32:**
+
+| # | Gap | Where |
+|---|---|---|
+| 1 | No per-account login limit. The ingress caps 20 requests a second per IP (`throttler.md` §2): about 72,000 guesses an hour from one IP, and each one on a real email costs an argon2 run | `POST login` |
+| 2 | Tokens can't be revoked: 12 hours, and `JwtStrategy.validate` doesn't read the user, so a deleted account, a changed or reset password, and a logout leave it working | `auth/strategy/jwt.strategy.ts` |
+| 3 | An unknown email answers at once, a known one after argon2: the timing reveals which emails have accounts | `AuthService.validateUser` |
+| 4 | `passport-local` also reads credentials from `req.query`, and URLs are logged; a non-string `email` reaches Prisma and answers 500 (D7) | `auth/strategy/local.strategy.ts` |
+| 5 | Swagger is public in production at `/swag-rwz` | `main.ts` |
+| 6 | `GET permissions` and `/:id` are still open to every role. Unblocked: the frontend calls `permissions/me` since 2026-12-04 (D8) | `permission.controller.ts` |
+
+**The frontend's share** is its To do #2: security headers in its `nginx.conf`, none today. The token sits in `localStorage`, so a Content-Security-Policy is its guard against XSS until gap 2 is closed. It found no XSS sink: no `dangerouslySetInnerHTML`, and the only `innerHTML` writes a fixed loading animation.
+
+---
+
 ## Update — 2026-12-03 backend (fifth change): Settle and Resend Callback are built (B8, B9 restored)
 
 **A correction first.** The 2026-12-01 (B8, B9) block removed Settle (row 48) and both Resend Callbacks (rows 42, 45). Nobody asked the frontend about that removal, and it was wrong: the frontend wants both actions. They are back, and this time they are built. What each one means was decided now:
@@ -2321,7 +2346,7 @@ Unchanged from legacy — the frontend's `ResponseDto<T>` in `global.type.ts` al
 
 ## 5. Decisions
 
-Thirty-six entries (D1–D36), each a real defect or ambiguity found while reading the legacy code — or, from D24 on, a change the backend has made that reaches your side, or, from D36, a new contract the frontend is asking you to build. Most are settled; the four in the table below are still open. D3 (authorization) and D29 (registration) were settled on 2026-11-30, by the change described in that day's first update block, and D21 (withdrawal writes) by its second. D36 (the self-service routes) was settled on 2026-12-01, by B11, and D22 (manual balance adjustment) on 2026-12-02, by B12. D28, D30, D31, D33 and D35 are frontend defects found during the frontend-side comparisons, and none needs a backend change. D34 had a backend half and a frontend half. Their status:
+Thirty-seven entries (D1–D37), each a real defect or ambiguity found while reading the legacy code — or, from D24 on, a change the backend has made that reaches your side, or, from D36, a new contract the frontend is asking you to build. Most are settled; the four in the table below are still open, D37 (login and sessions) added 2026-12-06. D3 (authorization) and D29 (registration) were settled on 2026-11-30, by the change described in that day's first update block, and D21 (withdrawal writes) by its second. D36 (the self-service routes) was settled on 2026-12-01, by B11, and D22 (manual balance adjustment) on 2026-12-02, by B12. D28, D30, D31, D33 and D35 are frontend defects found during the frontend-side comparisons, and none needs a backend change. D34 had a backend half and a frontend half. Their status:
 
 - **D21** is settled (2026-11-30). The withdrawal contract is decided and create, approve and reject are built. `API` approval is refused until B31.
 - **D28** was fixed on the frontend on 2026-11-10.
@@ -2342,6 +2367,7 @@ Thirty-six entries (D1–D36), each a real defect or ambiguity found while readi
 | **D34** | Settlement doesn't honour a method's own policy while the merchant's `'*'` policy is `INSTANT`/`FIXED_DELAY`/`SCHEDULED` (build-order 10b), and it settles purchase methods only | **You:** review the wildcard-claim fix before `dev` next reaches `main` (B14, `636a870` on `dev`, built 2026-12-03: a `'*'` run skips methods with their own policy), and decide whether the policy POST should refuse non-purchase methods (B27). **Frontend:** done (`d35773d`) — the tab warns, offers purchase methods only, and the `INSTANT` hint is fixed; remove the warning once B14 reaches `main` | A `'*'` `INSTANT` merchant with a `QRIS` delay is paid for QRIS within ten minutes: the early payout the design exists to prevent. Latent, because no merchant with that shape has purchases yet |
 | **D10** | ~~`prisma migrate` unusable repo-wide~~ — **fixed**; one item remains | **You** | Decide how to baseline: the dev DB has tables (from `db push`) but no migration history |
 | **D8** | `GET permissions` serves two opposite needs from one URL. `GET permissions/me` is built (B17, 2026-12-03) | **Frontend:** point `getPermissionByAuthInfo()` at `/me`. **You, after that:** make `GET permissions` admin-only | Every signed-in user gets the full admin menu client-side. UI-only, not a data breach |
+| **D37** | Login and sessions: no per-account throttle, tokens can't be revoked, unknown emails answer faster, credentials accepted in the query string, Swagger public in production (found 2026-12-06) | **You:** B32. **Frontend:** security headers in `nginx.conf` (its To do #2) | `POST login` can be guessed at 20 requests a second per IP; a stolen or orphaned token works for 12 hours |
 
 > **D17, D18, D19, D23, D24, and D15 are settled.** D22 is settled too (2026-12-02): its read side and admin profit view were done earlier, and manual adjustment is built (B12). D21 is settled (2026-11-30): withdrawal writes are built, with `API` approval left to B31. D32 and its frontend half D33 are both settled. D34's frontend half is done; its backend half is built and held for review (B14, 2026-12-03). D25 is settled (2026-11-20). D35 is settled (2026-12-03): every item is fixed on the frontend. D3 and D29 are settled (2026-11-30). D36 is settled (2026-12-01): both self-service routes are built (B11).
 
@@ -2456,6 +2482,8 @@ The lib's barrel was also broken (it exported two files that never existed), so 
 `POST /login` carries `@ApiBody({ type: LoginDto })`, but `LoginDto`'s class-validator rules never execute: Nest runs guards before pipes, and `LocalAuthGuard` reads `email`/`password` straight off the raw body. Verified live — posting `{"email":"not-an-email","password":""}` returns **401**, not the 422 the DTO implies.
 
 **Decision**: keep legacy behaviour. The outcome (rejected login) is correct; only the status code differs. Noted so the Swagger contract isn't mistaken for enforced validation.
+
+**Revisited 2026-12-06 (D37):** the status code is not the only effect. `passport-local` also reads `email` and `password` from the query string, which is logged with `req.url`, and a non-string `email` reaches Prisma and answers 500. D37 asks for body-only, string-only credentials; objects are already refused, so this was never an injection path.
 
 ### D8 — `GET permissions` serves two different needs → **half done 2026-12-03: `GET permissions/me` is built (B17); `GET permissions` turns admin-only once the frontend switches**
 
@@ -4333,6 +4361,19 @@ the frontend calls both routes unconditionally, against its own mock
 - **Minimum length.** `newPassword (min 8)` is the registration minimum. `ResetPasswordDto` is `@MinLength(16)`, and `named-principals.md` §5.2 requires 16 in production for the named principals. Use 16, at least when the caller is SUPER_ADMIN. The frontend's field rule follows whatever you choose.
 - **Not an issue:** the JWT carries `userId`, `profileId` and `role` (`AuthInfoDto`), not the email. An email change doesn't affect the current session; the next login uses the new email.
 - **Frontend side, decided:** the forms stay shown unconditionally, no gate put back - against the real backend every Save and password change answers 404 until these two routes exist. Accepted for now rather than hidden again, since building them is the next step.
+
+### D37 — login and sessions: no per-account throttle, irrevocable tokens, a timing leak, query-string credentials, public Swagger → **open, found 2026-12-06 (B32)**
+
+Found by the frontend's 2026-12-06 security check, while removing a login-form rule that had locked out valid passwords. See that day's update block for what was checked and found sound; this entry is what was not.
+
+- **Throttling:** `POST login` has no limit of its own, only the ingress's 20 requests a second per IP. Add `@nestjs/throttler` per email and per IP, in Redis, as `throttler.md` §3 already recommends for `apps/dashboard`.
+- **Revocation:** tokens last 12 hours (`JWT_ACCESS_TOKEN_EXPIRE`), and `JwtStrategy.validate` returns the payload unread. Decide between a `tokenVersion` on `User` signed into the token and a Redis deny-list (`new-task-backend.md` Open decisions question 11), then add a `POST logout` that revokes.
+- **Timing:** `validateUser` returns `null` without hashing when the email is unknown. Verify against a fixed dummy argon2 hash instead.
+- **Query-string credentials:** `passport-local` falls back to `req.query` for both fields, and `req.url` is logged. Read `req.body` only, and refuse a non-string field with a 400 (see D7).
+- **Swagger:** `/swag-rwz` is mounted in every environment. Turn it off in production, or put it behind auth.
+- **`GET permissions`:** make it and `/:id` admin-only now that the frontend has switched (D8, B17).
+
+**Who acts:** you. The frontend's half, security headers in `nginx.conf`, is its To do #2.
 
 ---
 

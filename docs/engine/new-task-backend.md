@@ -55,7 +55,8 @@
   - **Shared so the replay is the live path:** `calculatePurchaseFee` and `purchaseFeeDetailRows` in `libs/microservice`, `buildPayinCaptured` in `libs/balance`, and the five providers' callback mappers as pure functions in `apps/transaction`.
 
   Run against a real Postgres (PGlite, every migration), with `apps/settlement`'s real runner, `apps/config`'s real fee service and `apps/transaction`'s real webhook services and translators, 32 of 32 checks. The full write-up is `dashboard-migration.md`'s 2026-12-03 (fifth change) block.
-- **Remaining:** 14 of the 31 tasks are open, B14 among them until it is reviewed and merged.
+- **Added 2026-12-06:** B32, harden login and sessions (P0), from the frontend's security check of the login path. Injection is sound; throttling, token revocation, timing, query-string credentials and Swagger are not. See B32 and D37.
+- **Remaining:** 15 of the 32 tasks are open, B14 among them until it is reviewed and merged.
 
 Each finished task has a ✅ block under its heading with what was built and where it differs from the plan.
 
@@ -165,6 +166,7 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 | B29 | Business-day calendar (`businessDaysOnly`) | P2 | Missing feature | Open |
 | B30 | Small fixes and doc hygiene | P2 | Hygiene | Partly done 2026-12-03: the items with no decision in them; the rest wait on Open decisions |
 | B31 | Withdrawal approval by `API`: a provider payout and its callback | P2 | Missing feature | Open |
+| B32 | Harden login and sessions: throttle, revocable tokens, constant-time misses, body-only credentials, Swagger | P0 | Security | Open (added 2026-12-06) |
 
 ---
 
@@ -278,6 +280,36 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
   - `agentinternal@pg.id` is no longer needed for registration.
 - **Done when:** an ADMIN token registers a merchant, and an AGENT token gets the answer you decided on.
 - **Refs:** D29 part 3, row 5.
+
+### B32. Harden login and sessions
+
+**Added 2026-12-06,** from the frontend's security check of the login path (`PG-Dashboard` `new-task.md`, What changed; `dashboard-migration.md` D37).
+
+**Already sound, nothing to do:**
+- **No SQL injection:** `validateUser` reads the user with Prisma, which binds values as parameters. The only raw SQL is Terminus's fixed `SELECT 1`.
+- **No query-operator injection:** `passport-local`'s `lookup` returns `null` for an object or array, so `{"email": {"contains": "a"}}` is a 400 "Missing credentials" before Prisma sees it.
+- **Passwords:** argon2 hashes and verifies; any character and any length up to the 100 KB body limit is safe.
+- **Answers:** a wrong email and a wrong password get the same "Invalid email or password"; unknown errors answer a generic 500; the provisioning password is compared with `secretEquals`; request bodies are never logged, and production redacts `authorization`.
+
+**Build, in order of risk:**
+1. **Throttle login per account and per IP.**
+   - **Today:** the only limit is the ingress's `limit-rps: 20` per IP (`throttler.md` §2). One IP can try about 72,000 passwords an hour, a botnet far more, and there is no per-account limit or lockout.
+   - **It also costs CPU:** every attempt on a real email runs argon2, so a login flood slows the whole app.
+   - **Build:** `@nestjs/throttler` on `POST login`, as `throttler.md` §3 recommends for `apps/dashboard`: a small budget per email (e.g. 5 a minute) and a larger one per IP, kept in Redis so every pod shares it, answering 429 with `Retry-After`. The email key must not reveal whether the account exists.
+2. **Make tokens revocable.**
+   - **Today:** a token lives 12 hours (`JWT_ACCESS_TOKEN_EXPIRE`), and `JwtStrategy.validate` returns the payload without reading the user. A soft-deleted account, a password changed by its owner or reset by Super Admin, and a logout all leave the token working until it expires. `user-profile.service.ts` already notes "the JWT carries no password version to revoke them by".
+   - **Decide** (Open decisions question 11): a `tokenVersion` (or `passwordChangedAt`) on `User`, signed into the token and compared on each request, bumped on password change, reset and delete; or a Redis deny-list keyed by the token's `jti`. The first also gives a "sign out everywhere".
+   - **Then:** a `POST logout` that revokes, for the frontend to call.
+3. **Answer an unknown email in the same time as a wrong password.**
+   - **Today:** `validateUser` returns `null` at once when no user matches, and runs argon2 (tens of milliseconds) when one does. Timing tells which emails have accounts.
+   - **Build:** verify the password against a fixed dummy argon2 hash when the user is missing, and discard the result.
+4. **Read credentials from the body only.** `passport-local` falls back to `req.query` (`lookup(req.query, ...)`), and `pino-http` logs `req.url`, so a password sent in the query string lands in the logs. Wrap `LocalStrategy` to read `req.body` only (`passReqToCallback`), and refuse a non-string `email` or `password` with a 400 rather than letting Prisma throw a 500. This also makes D7's `LoginDto` true in practice.
+5. **Turn Swagger off in production, or put it behind auth.** `/swag-rwz` publishes every route and DTO, the production server addresses included.
+6. **Make `GET permissions` and `/:id` admin-only** (B17's second half, D8). The frontend calls `permissions/me` since 2026-12-04 and nothing calls the other two, so it can be done now.
+
+- **The frontend's share:** security headers in its `nginx.conf` (its To do #2): the token sits in `localStorage`, so a CSP is its guard against XSS until (2) lands. When (2) adds `POST logout`, it calls it.
+- **Done when:** the sixth wrong password for one email within a minute answers 429; a token stops working after its owner's password changes or the account is deleted; an unknown email and a wrong password take the same time; `POST login?email=…&password=…` with no body is a 400; `/swag-rwz` is not reachable in production; a MERCHANT token gets a 403 from `GET permissions`.
+- **Refs:** D37, D7, D8, B17, `throttler.md`.
 
 ---
 
@@ -1027,7 +1059,9 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 9. ✅ **B18 — done 2026-12-03.** `GET settlement/runs`, `/runs/stuck` and `/runs/:runId/batches`, and `batchId` on `GET settlement/settled`. The stuck view flags failed, retried, lease-expired and overdue runs. The shapes are a proposal until the frontend builds a screen.
 10. 🔍 **B14 — built 2026-12-03, on `dev` (`636a870`), held for review.** A `'*'` run skips the methods with a policy of their own. Review it before `dev` is next merged to `main` (Open decisions question 3).
 
-**All ten items are done, or built and waiting for review (B14).** Everything else waits for an answer. The questions are in [Open decisions](#open-decisions), below.
+11. **B32, parts 1 and 3–6 — added 2026-12-06, P0.** Login throttling per email and IP, a constant-time unknown-email path, credentials from the body only, Swagger off in production, and `GET permissions` admin-only. None needs a decision. Part 2, revocable tokens, waits on Open decisions question 11.
+
+**Items 1–10 are done, or built and waiting for review (B14); item 11 is open.** Everything else waits for an answer. The questions are in [Open decisions](#open-decisions), below.
 
 **Any time, no code:** compare the frontend's commits after `9d15eaf` against the backend (see Progress).
 
@@ -1055,7 +1089,7 @@ Part 1 is the questions to answer; part 2 is what is being built without an answ
 | 8 | Merchant notifications (B9 note) | Backend dev | They go out unsigned. When does Step 13 of `merchant-signature-implementation.md` resume? |
 | 9 | B30: `totalFeeCut` | Backend dev | Go ahead and skip the MERCHANT row in `mapFeeDetails`? It changes the figure on every listing, to the frontend's own definition (nominal minus net nominal) |
 | 10 | B30: credentials | Backend dev (an action, not a choice) | Have the MotionPay and Jatelindo credentials in git history since `7bd58d8` been rotated? |
-| 11 | B11 | Backend dev | A password change leaves issued tokens valid until they expire, because the JWT carries no password version. Acceptable, or should a change end the other sessions? |
+| 11 | B11, B32 part 2 | Backend dev | A password change leaves issued tokens valid until they expire, because the JWT carries no password version. So do a Super Admin reset, a deleted account and a logout, for 12 hours (raised 2026-12-06, B32). How should a token be revoked: a `tokenVersion` on `User` signed into the token, or a Redis deny-list by `jti`? |
 | 12 | B19, and B13 when it returns | Backend dev | Storage: MinIO, as Step 13 plans, and who provisions it? Does the reconciliation app (B20) take Step 14, the statement comparison? Step 14 also needs each upstream's export format |
 | 13 | B22 | Backend dev | Add a retire for a policy row that hasn't taken effect yet, or document the procedure? Settlement windows have the same gap: since B25, a provider with an upcoming window can't be retired until that window has passed, because a window can be shortened but not removed |
 | 14 | B27 | Backend dev | Refuse non-purchase methods on the policy POST, as the base-fee POST checks transaction types? B26 removed the noise from `'*'` policies; a policy that names a payout rail itself still logs it on every tick |
