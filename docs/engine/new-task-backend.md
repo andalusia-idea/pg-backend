@@ -1,6 +1,6 @@
 # Backend Tasks for a Complete Dashboard Integration
 
-**As of:** 2026-12-03 · **Backend:** `pg-backend` `fdea571` (`dev`, pushed; `main` last took `dev` on 2026-10-28) · **Frontend:** `PG-Dashboard` `c570928`, compared in full on 2026-12-03
+**As of:** 2026-12-06 · **Backend:** `pg-backend` `d41fb0a` (`dev`, pushed; `main` last took `dev` on 2026-10-28) · **Frontend:** `PG-Dashboard` `f31f0d4`, compared in full on 2026-12-06
 
 **Progress:**
 - **Done 2026-11-30:** B1–B7, checked against frontend `9d15eaf`. B7 is done for `MANUAL` approval; `API` approval became a task of its own, B31.
@@ -56,6 +56,14 @@
 
   Run against a real Postgres (PGlite, every migration), with `apps/settlement`'s real runner, `apps/config`'s real fee service and `apps/transaction`'s real webhook services and translators, 32 of 32 checks. The full write-up is `dashboard-migration.md`'s 2026-12-03 (fifth change) block.
 - **Added 2026-12-06:** B32, harden login and sessions (P0), from the frontend's security check of the login path. Injection is sound; throttling, token revocation, timing, query-string credentials and Swagger are not. See B32 and D37.
+- **Compared 2026-12-06, in full:** backend `d41fb0a` against frontend `f31f0d4`, the frontend's 21 commits since `c570928` included. The write-up is `dashboard-migration.md`'s 2026-12-06 comparison block, and `PG-Dashboard`'s `new-task.md` was rewritten from it.
+  - **No contract drift.** Every route was re-extracted from the controllers with its `@Roles()` list (71 callable routes, plus `app` and `health`), and every call from `src/api/*.api.ts` (79: 75 to us, 4 to the external region API). The 75 match as the Summary below says.
+  - **Every route we serve now has a caller, for the first time.** "Backend route nothing calls" is 0, down from 9. The frontend built B12's, B10's and B18's screens on 2026-12-06, and switched to B24's and B17's routes on 2026-12-04.
+  - **B12's, B10's and B18's shapes are no longer proposals.** The frontend checked `balance-adjustment.dto.ts`, `resolve-disbursement.dto.ts` and `settlement-run.dto.ts` field by field against its own types: all three match exactly, `olderThanHours`'s 1-to-8760 range and `entryId`-as-string included. Treat them as settled contracts now.
+  - **Six frontend notes in this file are discharged:** B7's "disable Approve via API on every row" (hidden 2026-12-04), B11's 16-character minimum (2026-12-04), B13's `String(values.receiptImage)` (dropped 2026-12-01), B17's item 1 (2026-12-04), B24's "drop the two hand-kept lists" (2026-12-04), and B32's security headers (2026-12-06). Each one's block says so below.
+  - **B17's item 2 and B32's part 6 are now unblocked:** nothing calls `GET permissions` or `/:id`, so both can turn admin-only today.
+  - **One frontend note is still open:** B30's `BASE_FEE_READ_ROLES` waits on the merchant config page loading `fee/config` for admins only, which is the frontend's T5 (Open decisions question 26).
+  - **The frontend's own new work,** for reference: an AI workflow with Playwright browser tests, a fresh-eyes reviewer and commit guards (`f31f0d4`), and the 2026-12-04/05/06 bug fixes its tracker lists. None of it asks anything of us.
 - **Remaining:** 15 of the 32 tasks are open, B14 among them until it is reviewed and merged.
 
 Each finished task has a ✅ block under its heading with what was built and where it differs from the plan.
@@ -63,7 +71,7 @@ Each finished task has a ✅ block under its heading with what was built and whe
 Everything `apps/dashboard` (and, where it reaches the dashboard, `apps/settlement`/`apps/transaction`) still has to do for the frontend to work end to end against the real backend.
 
 **How this list was built:**
-- every HTTP call in the frontend's `src/api/*.ts` (66 to the backend, plus 3 to the frontend's own mock and 4 to an external region API) was matched against every route in `apps/dashboard/src/**/*.controller.ts`;
+- every HTTP call in the frontend's `src/api/*.ts` (75 to the backend, plus 13 to the frontend's own mock and 4 to an external region API) was matched against every route in `apps/dashboard/src/**/*.controller.ts`;
 - each matched route was read for stubs, role gates and caller scoping;
 - the open items in `docs/engine/dashboard-migration.md` (§2, §5 decisions, §7) and `docs/batch/settlement-batching-implementation.md` (Steps 12–14) were added.
 
@@ -80,11 +88,11 @@ The full call-by-call matrix is in [Appendix A](#appendix-a--every-frontend-call
 
 | | Count | What it means |
 |---|---|---|
-| Frontend calls to the backend | 66 | The whole surface, from `src/api/*.ts` |
-| ✅ Route exists and works | 60 | Shape checked in earlier passes (`dashboard-migration.md` §2); 6 of them since 2026-11-30 (B4–B7), 4 since 2026-12-01 (B11, and B9's two notify-merchants), and 3 since 2026-12-03 (B8's settle and B9's two resend-callbacks) |
+| Frontend calls to the backend | 75 | The whole surface, from `src/api/*.ts` |
+| ✅ Route exists and works | 69 | Shape checked in earlier passes (`dashboard-migration.md` §2); 6 of them since 2026-11-30 (B4–B7), 4 since 2026-12-01 (B11, and B9's two notify-merchants), and 3 since 2026-12-03 (B8's settle and B9's two resend-callbacks). The 9 that had no caller gained one on 2026-12-04 and 2026-12-06 |
 | 🟡 Route exists but is not built | 2 | `refresh-status` on purchases and disbursements: 422 `NOT_IMPLEMENTED` until B10 |
 | ❌ No route at all | 4 | 404 today, all reconciliation, out of dashboard scope per D5. B8's settle and B9's two resend-callbacks were removed on 2026-12-01 and restored, built, on 2026-12-03 |
-| Backend route nothing calls | 9 | B12's and B10's two routes each, and B18's three, until the frontend builds their screens; and B24's `GET super-admin/provider-names` and B17's `GET permissions/me`, until the frontend switches to them. The leftover `GET merchant/:merchantId/interval` was removed in B30 |
+| Backend route nothing calls | 0 | Was 9. The frontend built B12's, B10's and B18's screens on 2026-12-06 and switched to B24's and B17's routes on 2026-12-04, so every dashboard route we serve is called. The leftover `GET merchant/:merchantId/interval` was removed in B30 |
 
 **Done 2026-11-30, the three P0s:**
 - **B1:** every read is limited to the caller. A MERCHANT sees itself, an AGENT itself and its merchants; anyone else's id is a 403.
@@ -305,9 +313,9 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
    - **Build:** verify the password against a fixed dummy argon2 hash when the user is missing, and discard the result.
 4. **Read credentials from the body only.** `passport-local` falls back to `req.query` (`lookup(req.query, ...)`), and `pino-http` logs `req.url`, so a password sent in the query string lands in the logs. Wrap `LocalStrategy` to read `req.body` only (`passReqToCallback`), and refuse a non-string `email` or `password` with a 400 rather than letting Prisma throw a 500. This also makes D7's `LoginDto` true in practice.
 5. **Turn Swagger off in production, or put it behind auth.** `/swag-rwz` publishes every route and DTO, the production server addresses included.
-6. **Make `GET permissions` and `/:id` admin-only** (B17's second half, D8). The frontend calls `permissions/me` since 2026-12-04 and nothing calls the other two, so it can be done now.
+6. **Make `GET permissions` and `/:id` admin-only** (B17's second half, D8). The frontend calls `permissions/me` since 2026-12-04, and a re-check at frontend `f31f0d4` on 2026-12-06 found nothing calling the other two, so it can be done now.
 
-- **The frontend's share:** security headers in its `nginx.conf` (its To do #2): the token sits in `localStorage`, so a CSP is its guard against XSS until (2) lands. When (2) adds `POST logout`, it calls it.
+- **The frontend's share:** ✅ done 2026-12-06 (`47f989f`), the same day this task was written. Every response carries a Content-Security-Policy, `X-Frame-Options: DENY`, `nosniff`, a Referrer-Policy and HSTS, from `nginx-security-headers.conf`, checked against real nginx serving a build. The token sits in `localStorage`, so that CSP is its guard against XSS until (2) lands. **When (2) adds `POST logout`, it calls it** — the frontend tracks that as W18, and it is the only thing it still owes on B32.
 - **Done when:** the sixth wrong password for one email within a minute answers 429; a token stops working after its owner's password changes or the account is deleted; an unknown email and a wrong password take the same time; `POST login?email=…&password=…` with no body is a 400; `/swag-rwz` is not reachable in production; a MERCHANT token gets a 403 from `GET permissions`.
 - **Refs:** D37, D7, D8, B17, `throttler.md`.
 
@@ -436,7 +444,7 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 > - **Exactly once, PENDING only:** as in B5.
 > - **No reservation:** a withdrawal with no `PAYOUT_RESERVED` entry is a 409. Only a row from before this flow could lack one, and correcting it needs B12.
 > - **Tests:** the approve and reject cases in `withdraw.service.spec.ts`, and `balance-movement.spec.ts`.
-> - **For the frontend:** disable "Approve via API" on every row, not only USDT rows.
+> - **For the frontend:** disable "Approve via API" on every row, not only USDT rows. ✅ Done 2026-12-04: it is hidden on every row, behind `APPROVE_VIA_API_AVAILABLE`, which the frontend flips when B31 lands.
 > - **Verified live (2026-11-30):**
 >   - a rejection returned all 51,900;
 >   - a `MANUAL` approval took it out of RESERVED and credited the house 600 and the agents 10 / 60 / 30;
@@ -507,7 +515,7 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 - **Frontend:** the admin action buttons on the Purchase and Disbursement lists (`src/api/transaction-purchase.api.ts:20–32`, `transaction-disbursement.api.ts:20–32`).
 - **Contract:** `{ purchaseId: string }` / `{ disbursementId: string }`.
 - **Today:** all six answer success and do nothing (rows 42–47; `purchase.service.ts`, `disbursement.service.ts`).
-- **What the admin sees (2026-11-30):** a success toast ("Callback resent to provider!", "Status refreshed!", "Merchant notified!"), so an admin believes a merchant was notified when nothing was sent. The frontend will disable the buttons, or warn as Settle does, until this lands (its To do #6). Tell the frontend when each action is real, or removed.
+- **What the admin sees (2026-11-30):** a success toast ("Callback resent to provider!", "Status refreshed!", "Merchant notified!"), so an admin believes a merchant was notified when nothing was sent. The frontend disabled or re-labelled each button once we decided (2026-12-04): Settle and Resend Callback show our real outcome message, Refresh Status is disabled with a "Not available yet" tooltip, and Notify Merchant appears only where we act on it. Tell the frontend when refresh-status becomes real.
 - **Build:** these act on provider and merchant integrations that live in `apps/transaction`. Expose them there, or in a shared lib the dashboard can call. The dashboard has no TCP client.
   - **`refresh-status`:** ask the provider for the current status, and apply it through the same code path as a callback. For payouts this is B10's status inquiry.
   - **`resend-callback`:** re-run our processing of the provider's last callback. Define what that means per provider, or drop it if `refresh-status` covers it.
@@ -621,6 +629,7 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 >   - **No minimum age before a resolve.** Any PENDING payout can be resolved, and the stuck list only helps find them.
 >   - **Disbursements only.** A withdrawal is already resolved by approve or reject.
 >   - **A payout with no reservation can't be resolved here.** A row from before `ddb6778` would need the backend dev.
+> - **Frontend:** ✅ built 2026-12-06 (`0ad35a8`). Transaction › Disbursement has an All payouts tab and a Stuck tab for admins, with the stuck count on the tab and `?tab=stuck` linking to it, and Resolve on every PENDING row in either tab: SUCCESS or FAILED, a mandatory reason, optional evidence, then a confirm saying what happens to the reserved money. Our message is shown as written, as a warning when `merchantNotification.delivered` is false, and a refused resolve keeps the dialog open. The frontend compared `resolve-disbursement.dto.ts` field by field on 2026-12-06 and found it identical, `olderThanHours`'s 1-to-8760 range included.
 > - **Tests:**
 >   - `disbursement-resolve.spec.ts`, 13 tests;
 >   - `balance.payout.spec.ts`, 5 tests;
@@ -665,7 +674,7 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 >   - `name` goes to `AdminDetail.fullname` (SUPER_ADMIN, ADMIN), `AgentDetail.fullname` or `MerchantDetail.businessName`.
 >   - **Validation:** `name` must not be empty and is at most 100 characters; `email` must be a valid address of at most 255. These are the column widths. Other fields in the body are dropped.
 > - **Differences from the plan below:**
->   - **ADMIN also needs 16, not only SUPER_ADMIN.** `CreateAdminDto` already creates admins at 16, so 8 would let an admin drop below the bar they were created at. AGENT and MERCHANT stay at 8, their registration minimum. The frontend's Optional H should use 16 for both admin roles.
+>   - **ADMIN also needs 16, not only SUPER_ADMIN.** `CreateAdminDto` already creates admins at 16, so 8 would let an admin drop below the bar they were created at. AGENT and MERCHANT stay at 8, their registration minimum. The frontend raised its rule to 16 for both admin roles on 2026-12-04.
 >   - **A named principal still on its provisioning password gets a 409.** Its row holds `UNSET_PASSWORD`, which can't be verified, and `named-principals.md` keeps the provisioning path apart from every other. The message points to `POST super-admin/reset-password`, as the warning at its sign-in already does.
 >   - **The 409 for a password changed in between** is new; the plan didn't cover it.
 > - **Tests:** `user-profile.service.spec.ts`, 19 tests, using real argon2 hashes and the app's real validation pipe. All 87 dashboard specs pass, and `tsc` and ESLint are clean.
@@ -674,7 +683,7 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 - **Frontend:**
   - `changeMyPassword()` and `updateMyProfile()` (`src/api/user.api.ts:11,15`), on My Profile.
   - The frontend shows these forms unconditionally (`cdb3dcb`), so against the real backend they answer 404. **Decided 2026-11-29: they stay shown, not gated,** since this is the next task.
-  - **The minimum length (2026-11-30):** the frontend's New Password rule is 8 for every role, in the form and the mock. Raising it to 16 for SUPER_ADMIN is the frontend's Optional H. Until it does, the 422 below is what SUPER_ADMIN sees.
+  - **The minimum length:** ✅ settled 2026-12-04. The frontend's New Password rule asks for 16 characters for SUPER_ADMIN and ADMIN and 8 for the others, in the form, the hint and the mock, which also refuses a wrong `currentPassword` with our 422. Before that it was 8 for every role, so SUPER_ADMIN saw the 422 below.
 - **Contract:**
   - `POST user/change-password`: `{ currentPassword: string, newPassword: string }`. Success is `ResponseDto<null>`.
   - `PATCH user/profile`: `{ name: string, email: string }`. It returns the same `ProfileDto` as `GET user/profile`.
@@ -728,14 +737,14 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
   - A POST that writes a `BalanceAdjustment` and its movement in one transaction, with a mandatory reason, `createdBy` from the CLS auth context, and SUPER_ADMIN/ADMIN only.
   - A GET for the adjustment history per holder.
   - Serialize `BalanceEntry.id` (a `BigInt`) as a string: `JSON.stringify` throws on it, and only at runtime.
-- **Frontend:** no screen yet. It is waiting on this contract. Send the shapes when ready.
+- **Frontend:** ✅ built 2026-12-06 (`3b72dee`). Super Admin › Balance Adjustment for SUPER_ADMIN, Admin › Balance Adjustment for ADMIN, one page either way: pick a merchant, an agent or the house, see its balance, enter one to three legs on different buckets, a mandatory reason and optional evidence, confirm, and read the holder's new balance; the history below filters by holder and pages on us. The frontend checked `balance-adjustment.dto.ts` field by field against its own types on 2026-12-06 and found them identical, `entryId`-as-string included, so this contract is settled rather than proposed. Its mock reproduces our refusals in our own order, the 409 duplicate and `INSUFFICIENT_BALANCE` included.
 
 ### B13. File upload and storage for merchant documents and top-up receipts
 
 > **⏸ Deferred on 2026-11-30, to a future release.** Decided with B4–B7: file upload is a feature far in the future. Until then:
 > - `receiptImage` is an optional free string on `POST transactions/topup`, stored as sent;
 > - `ktpImage` and `siupFile` keep storing the file's name;
-> - the frontend's upload field stays commented out. It should stop sending `String(values.receiptImage)`, which sends the literal `"undefined"`.
+> - the frontend's upload field stays commented out (`src/pages/transaction/top-up/index.tsx:634`), and it no longer sends `String(values.receiptImage)`, which used to send the literal `"undefined"`: ✅ fixed 2026-12-01 (`27435c2`), which leaves `receiptImage` out of the body altogether. Checked again 2026-12-06.
 >
 > The plan below stands for when it is picked up.
 
@@ -817,9 +826,8 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 > - **What it returns:** the rows whose `roleId` is the caller's role, from the verified token, live rows only, in id order. The shape is `GET permissions`'s.
 > - **A row with no role is left out.** A permission is a standalone row that gets assigned to a role separately (`legacy-microservices.md`), and `roleId` also goes null when its role is deleted (`ON DELETE SET NULL`). Either way it is assigned to nobody.
 > - **Unchanged:** `GET permissions` and `GET permissions/:id`, still `DASHBOARD_ROLES`.
-> - **Still to do:**
->   1. the frontend points `getPermissionByAuthInfo()` at `/me`;
->   2. then `GET permissions` and `/:id` become admin-only. Doing it the other way round leaves every agent and merchant session with no menu. Checked 2026-12-03 at frontend `c570928`: the menu's ability store is the only caller. `fetchPermissionAll()` and `fetchPermissionById()` in `src/store/permission.ts` are never called, so the admin-only change breaks nothing else.
+> - **Item 1 is done (2026-12-04, `03a3c34`):** `getPermissionByAuthInfo()` calls `GET permissions/me`, and the frontend's mock answers it with the signed-in account's own role's rows. It also fixed a timing bug of its own: the ability guard used to set the ability in an effect's cleanup, so it lagged one change behind and stayed empty after login.
+> - **Still to do, item 2, and nothing blocks it:** `GET permissions` and `/:id` become admin-only. Doing it the other way round would have left every agent and merchant session with no menu, which is why it waited. Re-checked 2026-12-06 at frontend `f31f0d4`: nothing calls either route — `fetchPermissionAll()` and `fetchPermissionById()` in `src/store/permission.ts` still have no caller — so the change breaks nothing. It is also B32's part 6.
 > - **Tests:** `permission.spec.ts`, 10 tests, including all three routes through Nest's router over HTTP. Live against PGlite: each role gets its own rows, and the deleted and unassigned rows go to nobody.
 
 - `GET permissions` returns every permission row to every caller. The frontend uses the same URL both to build the signed-in user's ability (menu) and for "all permissions".
@@ -828,7 +836,7 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 
 ### B18. Settlement run/batch history read endpoints
 
-> **✅ Done 2026-12-03.** The shapes are a proposal: the frontend has no screen yet, and the contract in `dashboard-migration.md`'s 2026-12-03 (third change) block is open to change until it builds one.
+> **✅ Done 2026-12-03, and the shapes are settled since 2026-12-06.** They were a proposal until the frontend built the screens (`f6449fa`, 2026-12-06): Runs, Stuck runs and a batches drawer on Transaction › Settlement, with `batchId` narrowing the Settled tab to one batch. The frontend compared `settlement-run.dto.ts` field by field against its own types — `SettlementRunDto`'s 18 fields and `SettlementBatchDto`'s 9 — and found them identical, so the contract in `dashboard-migration.md`'s 2026-12-03 (third change) block is now in use rather than open to change.
 >
 > - **What was built**, in `modules/settlement` (`settlement.controller.ts`, `settlement.service.ts`, `dto/settlement-run.dto.ts`), all `TRANSACTION_OPERATOR_ROLES`:
 >   - `GET settlement/runs`: filters for merchant, status, method (or `*`) and a `dueAt` range, newest boundary first;
@@ -887,7 +895,7 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 ### B20. Reconciliation (D5): the four calls the frontend makes
 
 - **Frontend:** `GET reconciliation/recon`, `GET reconciliation/unrecon`, `GET reconciliation/calculate` and `POST reconciliation/file-upload/csv` (`src/api/reconciliation.api.ts`), on Transaction > Reconciliation. That page is visible to SUPER_ADMIN and ADMIN today, and every call is a 404.
-- **Decision on record:** out of dashboard scope, for a dedicated app. Until it exists, agree with the frontend to hide the page. The frontend tracks this as W17 (2026-11-30); the hide is not agreed yet.
+- **Decision on record:** out of dashboard scope, for a dedicated app. Until it exists, agree with the frontend to hide the page. The frontend tracks this as W15 (renumbered from W17 in its 2026-12-06 rewrite); the hide is not agreed yet.
 - B19's comparison tool overlaps; decide whether the reconciliation app absorbs Step 14.
 - Finding 9a is a QRIS create that timed out and stays PENDING for good. Its only recovery is the next-day file keyed on `external_id`.
 
@@ -921,7 +929,7 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 >   - **A route, not a `common/div` value,** as Open decisions part 2 said.
 >   - **`active` was added,** so the screen can tell a retired provider from one never configured without a second call.
 >   - **`INTERNAL` is left out.** It can be neither activated nor retired.
-> - **For the frontend:** build Activate New Provider's options from the rows where `configured` is false, and its caution from `integrated`. Then drop `ACTIVATABLE_PROVIDER_NAMES` and `PROVIDERS_NOT_YET_INTEGRATED`.
+> - **For the frontend:** ✅ done 2026-12-04 (`756efb6`). Activate New Provider builds its options from the rows where `configured` is false and its caution from `integrated`, and both hand-kept lists (`ACTIVATABLE_PROVIDER_NAMES`, `PROVIDERS_NOT_YET_INTEGRATED`) are gone. So a new enum name appears by itself, and B16 lifts the SBI/NOBU caution with no frontend change.
 > - **Tests:** 3 in `super-admin.service.spec.ts`. Live against PGlite, the flags matched the table.
 
 - The frontend keeps a hand copy (`ACTIVATABLE_PROVIDER_NAMES`) for Activate New Provider. It drifted the first time the enum grew (SBI, NOBU).
@@ -1063,7 +1071,7 @@ File upload (B13) is no longer a gap for now: it is deferred to a future release
 
 **Items 1–10 are done, or built and waiting for review (B14); item 11 is open.** Everything else waits for an answer. The questions are in [Open decisions](#open-decisions), below.
 
-**Any time, no code:** compare the frontend's commits after `9d15eaf` against the backend (see Progress).
+**Any time, no code:** compare the frontend's commits after `f31f0d4` against the backend (see Progress). The 2026-12-06 pass found no drift, so the next one starts from a clean contract.
 
 Each time a task lands, record it in `dashboard-migration.md` (§2 row status, and the D-number it closes), so the frontend's next comparison picks it up.
 
@@ -1098,13 +1106,13 @@ Part 1 is the questions to answer; part 2 is what is being built without an answ
 | 17 | B30: `DEV_PROVIDERS` | Backend dev | Every dev reseed activates SBI and NOBU. Intended? |
 | 18 | B30: withdrawal fees | Backend dev, product | Agent and USDT withdrawals pay no fee since B6. Keep that, or add a fee model? |
 | 19 | B30: registrar 0% shareholders | Product, with the frontend | Should the shareholder tab's even split skip the 0% rows from merchants agents registered before B3? |
-| 20 | B20 | Product, with the frontend | Hide Reconciliation until its app exists (the frontend's W17)? |
+| 20 | B20 | Product, with the frontend | Hide Reconciliation until its app exists (the frontend's W15)? |
 | 21 | B21 | Product | May a merchant read its own settlement terms? If yes, a small read route |
 | 22 | B23 | Product | May a merchant's shareholders be cleared to none? Today a batch that deletes them all is refused |
 | 23 | B28 | Product | Build notifications, or remove the bell? |
 | 24 | B29 | A partner | Its holiday rules, before `businessDaysOnly` can be built |
 | 25 | B15 | Nobody; it waits for B16 | Only matters once a second QRIS provider can carry money |
-| 26 | B30: `BASE_FEE_READ_ROLES` | The frontend | Drop MERCHANT once the merchant config page loads `fee/config` for admins only. Nothing to decide; listed so it isn't lost |
+| 26 | B30: `BASE_FEE_READ_ROLES` | The frontend | Drop MERCHANT once the merchant config page loads `fee/config` for admins only. Nothing to decide; listed so it isn't lost. **The frontend's T5 since 2026-12-06,** where it is the one open item with us waiting on it: `useProviders()` is still called unconditionally in `config-merchant-provider/index.tsx` |
 | 27 | B18 | Backend dev, with the frontend | A `FAILED` run stays in the stuck view for good. A later `DONE` run of the same policy has already claimed what it left, so what should end its place there: hide it once such a run exists, an acknowledge or reset action, or nothing? The sweeper's message suggests a manual reset to `PENDING`, which today only SQL can do |
 
 **Part 2: being built without an answer, unless one of these should change**
@@ -1128,7 +1136,7 @@ Part 1 is the questions to answer; part 2 is what is being built without an answ
 
 ## Appendix A — every frontend call against the backend
 
-Generated from `src/api/*.ts` (frontend) and `apps/dashboard/src/**/*.controller.ts` (backend) at the commits above. The `@Roles` column was regenerated from the code on 2026-11-30, after B1–B3. The handler locations, roles and statuses were regenerated again after B4–B7, the same day, and the five `user/*` rows after B11, on 2026-12-01. The settlement and purchase/disbursement rows were regenerated after B8–B9, the same day, and the `permissions` and `super-admin/*` handler lines after item 7, on 2026-12-03, the `merchant/*` config lines after item 8, the `settlement/*` lines after B18, and the settlement and purchase/disbursement rows again after B8–B9 were restored, all the same day. Re-verified against frontend `c570928` after the push (2026-12-03): the same 66 calls, with the same handlers and statuses. It names the role list the handler or its controller declares (a handler's own list wins); the lists' members are in B2's table and `auth/auth.constant.ts`. Before B1–B3, every route below except `super-admin/*`, the two registrations and settlement-policy was open to any logged-in user. Excluded: the frontend's own mock (`home/line`, `home/pie`, `notifications`, see B28) and the external region API (`emsifa.com/api-wilayah-indonesia`, called from the browser).
+Generated from `src/api/*.ts` (frontend) and `apps/dashboard/src/**/*.controller.ts` (backend) at the commits above. The `@Roles` column was regenerated from the code on 2026-11-30, after B1–B3. The handler locations, roles and statuses were regenerated again after B4–B7, the same day, and the five `user/*` rows after B11, on 2026-12-01. The settlement and purchase/disbursement rows were regenerated after B8–B9, the same day, and the `permissions` and `super-admin/*` handler lines after item 7, on 2026-12-03, the `merchant/*` config lines after item 8, the `settlement/*` lines after B18, and the settlement and purchase/disbursement rows again after B8–B9 were restored, all the same day. Re-verified against frontend `f31f0d4` (2026-12-06): 75 calls now, the 9 that had no caller included, with the same handlers and statuses. The frontend-caller column was regenerated from `src/api/*.api.ts` the same day, so its line numbers are current. It names the role list the handler or its controller declares (a handler's own list wins); the lists' members are in B2's table and `auth/auth.constant.ts`. Before B1–B3, every route below except `super-admin/*`, the two registrations and settlement-policy was open to any logged-in user. Excluded: the frontend's own mock, thirteen calls (`home/line`, `home/pie`, `notifications`, see B28, and the ten in `src/api/system.api.faker.ts` for the template's demo pages, which the frontend plans to delete) and the external region API (`emsifa.com/api-wilayah-indonesia`, called from the browser).
 
 | # | Method | Path | Frontend caller | Backend handler | `@Roles` (2026-11-30) | Status |
 |---|---|---|---|---|---|---|
@@ -1137,68 +1145,77 @@ Generated from `src/api/*.ts` (frontend) and `apps/dashboard/src/**/*.controller
 | 3 | GET | `agent-detail/dropdown` | `src/api/agent.api.ts:23` | `findAllNames` (`modules/agent-detail/agent-detail.controller.ts:58`) | `DASHBOARD_ROLES` | ✅ Exists |
 | 4 | PATCH | `agent-detail/update/:id` | `src/api/agent.api.ts:45` | `update` (`modules/agent-detail/agent-detail.controller.ts:83`) | `AGENT_ADMIN_ROLES` | ✅ Exists |
 | 5 | GET | `agent/:id/merchants` | `src/api/agent.api.ts:17` | `findMerchantsByAgentId` (`modules/config-agent/config-agent.controller.ts:25`) | `AGENT_READ_ROLES` | ✅ Exists |
-| 6 | POST | `auth-info` | `src/api/auth.api.ts:16` | `authInfo` (`auth/auth.controller.ts:36`) | none (exempt) | ✅ Exists |
-| 7 | GET | `balance/agent/:id` | `src/api/balance.api.ts:15` | `agentBalance` (`modules/balance/balance.controller.ts:140`) | `AGENT_READ_ROLES` | ✅ Exists |
-| 8 | GET | `balance/aggregate/agent` | `src/api/balance.api.ts:11` | `aggregateAgent` (`modules/balance/balance.controller.ts:81`) | `BALANCE_AGGREGATE_ROLES` | ✅ Exists |
-| 9 | GET | `balance/aggregate/internal` | `src/api/balance.api.ts:7` | `aggregateInternal` (`modules/balance/balance.controller.ts:63`) | `BALANCE_AGGREGATE_ROLES` | ✅ Exists |
-| 10 | GET | `balance/aggregate/merchant` | `src/api/balance.api.ts:19` | `aggregateMerchant` (`modules/balance/balance.controller.ts:72`) | `BALANCE_AGGREGATE_ROLES` | ✅ Exists |
-| 11 | GET | `balance/merchant/:id` | `src/api/balance.api.ts:23` | `merchantBalance` (`modules/balance/balance.controller.ts:126`) | `DASHBOARD_ROLES` | ✅ Exists |
-| 12 | GET | `common/div` | `src/api/config-common.api.ts:6` | `findManyByDiv` (`modules/config-common/config-common.controller.ts:21`) | `DASHBOARD_ROLES` | ✅ Exists |
-| 13 | GET | `fee/config` | `src/api/provider.api.ts:6` | `findAllConfig` (`modules/config-fee/config-fee.controller.ts:20`) | `BASE_FEE_READ_ROLES` | ✅ Exists |
-| 14 | POST | `login` | `src/api/auth.api.ts:7` | `login` (`auth/auth.controller.ts:26`) | public (`@PublicApi()`) | ✅ Exists |
-| 15 | GET | `merchant-detail` | `src/api/merchant.api.ts:14` | `findAll` (`modules/merchant-detail/merchant-detail.controller.ts:47`) | `MERCHANT_ADMIN_ROLES` | ✅ Exists |
-| 16 | GET | `merchant-detail/:id` | `src/api/merchant.api.ts:22` | `findOne` (`modules/merchant-detail/merchant-detail.controller.ts:76`) | `DASHBOARD_ROLES` | ✅ Exists |
-| 17 | GET | `merchant-detail/dropdown` | `src/api/merchant.api.ts:28` | `findAllNames` (`modules/merchant-detail/merchant-detail.controller.ts:66`) | `MERCHANT_ADMIN_ROLES` | ✅ Exists |
-| 18 | PATCH | `merchant-detail/update/:id` | `src/api/merchant.api.ts:62` | `update` (`modules/merchant-detail/merchant-detail.controller.ts:89`) | `MERCHANT_ADMIN_ROLES` | ✅ Exists |
-| 19 | PUT | `merchant-signature/allowed-ips` | `src/api/merchant-signature.api.ts:28` | `updateAllowedIps` (`modules/merchant-signature/merchant-signature.controller.ts:71`) | `MERCHANT_INTEGRATION_ROLES` | ✅ Exists |
-| 20 | GET | `merchant-signature/generate-secret-key` | `src/api/merchant-signature.api.ts:7` | `generateSharedSecretKey` (`modules/merchant-signature/merchant-signature.controller.ts:32`) | `MERCHANT_INTEGRATION_ROLES` | ✅ Exists |
-| 21 | POST | `merchant-signature/register-webhook-url` | `src/api/merchant-signature.api.ts:13` | `registerWebhookUrl` (`modules/merchant-signature/merchant-signature.controller.ts:44`) | `MERCHANT_INTEGRATION_ROLES` | ✅ Exists |
-| 22 | GET | `merchant-signature/status` | `src/api/merchant-signature.api.ts:21` | `status` (`modules/merchant-signature/merchant-signature.controller.ts:90`) | `MERCHANT_INTEGRATION_ROLES` | ✅ Exists |
-| 23 | POST | `merchant/:id/agent-shareholder` | `src/api/config-merchant.api.ts:27` | `upsertAgentShareholder` (`modules/config-merchant/config-merchant.controller.ts:77`) | `MERCHANT_TERMS_ROLES` | ✅ Exists |
-| 24 | GET | `merchant/:id/config` | `src/api/config-merchant.api.ts:6` | `findAllConfigByMerchantId` (`modules/config-merchant/config-merchant.controller.ts:50`) | `DASHBOARD_ROLES` | ✅ Exists |
-| 25 | POST | `merchant/:id/provider` | `src/api/config-merchant.api.ts:17` | `upsertProvider` (`modules/config-merchant/config-merchant.controller.ts:63`) | `MERCHANT_TERMS_ROLES` | ✅ Exists |
-| 26 | GET | `merchant/:id/settlement-policy` | `src/api/merchant-settlement-policy.api.ts:7` | `findAllSettlementPolicyByMerchantId` (`modules/config-merchant/config-merchant.controller.ts:113`) | `MERCHANT_TERMS_ROLES` | ✅ Exists |
-| 27 | POST | `merchant/:id/settlement-policy` | `src/api/merchant-settlement-policy.api.ts:20` | `upsertSettlementPolicy` (`modules/config-merchant/config-merchant.controller.ts:91`) | `MERCHANT_TERMS_ROLES` | ✅ Exists |
-| 28 | GET | `permissions` | `src/api/auth.api.ts:11` | `findAll` (`modules/permission/permission.controller.ts:31`) | `DASHBOARD_ROLES` | ✅ Exists (B17) |
-| 29 | GET | `permissions/:id` | `src/api/permission.api.ts:12` | `findOne` (`modules/permission/permission.controller.ts:59`) | `DASHBOARD_ROLES` | ✅ Exists |
-| 30 | GET | `reconciliation/calculate` | `src/api/reconciliation.api.ts:42` | — | — | ❌ Missing, out of dashboard scope (B20) |
-| 31 | POST | `reconciliation/file-upload/csv` | `src/api/reconciliation.api.ts:53` | — | — | ❌ Missing, out of dashboard scope (B20) |
-| 32 | GET | `reconciliation/recon` | `src/api/reconciliation.api.ts:14` | — | — | ❌ Missing, out of dashboard scope (B20) |
-| 33 | GET | `reconciliation/unrecon` | `src/api/reconciliation.api.ts:28` | — | — | ❌ Missing, out of dashboard scope (B20) |
-| 34 | POST | `settlement/settle` | `src/api/settlement.api.ts:36` | `settle` (`modules/settlement/settlement.controller.ts:121`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists (B8, 2026-12-03). Removed 2026-12-01, restored |
-| 35 | GET | `settlement/settled` | `src/api/settlement.api.ts:30` | `findAllSettled` (`modules/settlement/settlement.controller.ts:48`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists |
-| 36 | GET | `settlement/unsettled` | `src/api/settlement.api.ts:13` | `findAllUnsettled` (`modules/settlement/settlement.controller.ts:59`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists |
-| 37 | GET | `super-admin/base-fee` | `src/api/super-admin.api.ts:42` | `findAllBaseFee` (`super-admin/super-admin.controller.ts:60`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
-| 38 | POST | `super-admin/base-fee` | `src/api/super-admin.api.ts:47` | `upsertBaseFee` (`super-admin/super-admin.controller.ts:49`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
-| 39 | GET | `super-admin/provider` | `src/api/super-admin.api.ts:27` | `findAllProvider` (`super-admin/super-admin.controller.ts:113`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
-| 40 | POST | `super-admin/provider` | `src/api/super-admin.api.ts:32` | `upsertProvider` (`super-admin/super-admin.controller.ts:72`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
-| 41 | POST | `super-admin/provider/retire` | `src/api/super-admin.api.ts:37` | `retireProvider` (`super-admin/super-admin.controller.ts:91`) | `ROLE.SUPER_ADMIN` | ✅ Exists; refused while a window is in force or upcoming (B25) |
-| 42 | POST | `super-admin/register-admin` | `src/api/super-admin.api.ts:22` | `registerAdmin` (`super-admin/super-admin.controller.ts:33`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
-| 43 | POST | `super-admin/reset-password` | `src/api/super-admin.api.ts:17` | `resetPassword` (`super-admin/super-admin.controller.ts:41`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
-| 44 | GET | `super-admin/settlement-window` | `src/api/super-admin.api.ts:52` | `findAllSettlementWindow` (`super-admin/super-admin.controller.ts:158`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
-| 45 | POST | `super-admin/settlement-window` | `src/api/super-admin.api.ts:57` | `upsertSettlementWindow` (`super-admin/super-admin.controller.ts:140`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
-| 46 | GET | `transactions/disbursement` | `src/api/transaction-disbursement.api.ts:14` | `findAll` (`modules/disbursement/disbursement.controller.ts:44`) | `DASHBOARD_ROLES` | ✅ Exists |
-| 47 | POST | `transactions/disbursement/notify-merchant` | `src/api/transaction-disbursement.api.ts:32` | `notifyMerchant` (`modules/disbursement/disbursement.controller.ts:115`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists (B9) |
-| 48 | POST | `transactions/disbursement/refresh-status` | `src/api/transaction-disbursement.api.ts:26` | `refreshStatus` (`modules/disbursement/disbursement.controller.ts:97`) | `TRANSACTION_OPERATOR_ROLES` | 🟡 422 `NOT_IMPLEMENTED` until B10 |
-| 49 | POST | `transactions/disbursement/resend-callback` | `src/api/transaction-disbursement.api.ts:20` | `resendCallback` (`modules/disbursement/disbursement.controller.ts:69`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists (B9, 2026-12-03). Removed 2026-12-01, restored |
-| 50 | GET | `transactions/purchase` | `src/api/transaction-purchase.api.ts:14` | `findAll` (`modules/purchase/purchase.controller.ts:40`) | `DASHBOARD_ROLES` | ✅ Exists |
-| 51 | POST | `transactions/purchase/notify-merchant` | `src/api/transaction-purchase.api.ts:32` | `notifyMerchant` (`modules/purchase/purchase.controller.ts:113`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists (B9) |
-| 52 | POST | `transactions/purchase/refresh-status` | `src/api/transaction-purchase.api.ts:26` | `refreshStatus` (`modules/purchase/purchase.controller.ts:96`) | `TRANSACTION_OPERATOR_ROLES` | 🟡 422 `NOT_IMPLEMENTED` until B10 |
-| 53 | POST | `transactions/purchase/resend-callback` | `src/api/transaction-purchase.api.ts:20` | `resendCallback` (`modules/purchase/purchase.controller.ts:64`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists (B9, 2026-12-03). Removed 2026-12-01, restored |
-| 54 | GET | `transactions/topup` | `src/api/transaction-top-up.api.ts:32` | `findAll` (`modules/topup/topup.controller.ts:37`) | `DASHBOARD_ROLES` | ✅ Exists |
-| 55 | POST | `transactions/topup` | `src/api/transaction-top-up.api.ts:6` | `create` (`modules/topup/topup.controller.ts:58`) | `TOPUP_REQUESTER_ROLES` | ✅ Exists (B4) |
-| 56 | POST | `transactions/topup/approve` | `src/api/transaction-top-up.api.ts:12` | `approve` (`modules/topup/topup.controller.ts:73`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists (B5) |
-| 57 | POST | `transactions/topup/reject` | `src/api/transaction-top-up.api.ts:18` | `reject` (`modules/topup/topup.controller.ts:87`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists (B5) |
-| 58 | GET | `transactions/withdraw` | `src/api/transaction-withdrawal.api.ts:32` | `findAll` (`modules/withdraw/withdraw.controller.ts:40`) | `DASHBOARD_ROLES` | ✅ Exists |
-| 59 | POST | `transactions/withdraw` | `src/api/transaction-withdrawal.api.ts:6` | `create` (`modules/withdraw/withdraw.controller.ts:62`) | `WITHDRAW_REQUESTER_ROLES` | ✅ Exists (B6) |
-| 60 | POST | `transactions/withdraw/approve` | `src/api/transaction-withdrawal.api.ts:12` | `approve` (`modules/withdraw/withdraw.controller.ts:81`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists, `MANUAL` only; `API` is B31 |
-| 61 | POST | `transactions/withdraw/reject` | `src/api/transaction-withdrawal.api.ts:18` | `reject` (`modules/withdraw/withdraw.controller.ts:95`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists (B7) |
-| 62 | POST | `user/admin/register-agent` | `src/api/agent.api.ts:29` | `registerAgent` (`modules/user/user.controller.ts:94`) | `AGENT_ADMIN_ROLES` | ✅ Exists |
-| 63 | POST | `user/admin/register-merchant` | `src/api/merchant.api.ts:34` | `registerMerchant` (`modules/user/user.controller.ts:81`) | `MERCHANT_REGISTRAR_ROLES` | ✅ Exists (B3) |
-| 64 | POST | `user/change-password` | `src/api/user.api.ts:11` | `changePassword` (`modules/user/user.controller.ts:66`) | `DASHBOARD_ROLES` | ✅ Exists (B11) |
-| 65 | GET | `user/profile` | `src/api/user.api.ts:6` | `profile` (`modules/user/user.controller.ts:36`) | `DASHBOARD_ROLES` | ✅ Exists |
-| 66 | PATCH | `user/profile` | `src/api/user.api.ts:15` | `updateProfile` (`modules/user/user.controller.ts:49`) | `DASHBOARD_ROLES` | ✅ Exists (B11) |
+| 6 | POST | `auth-info` | `src/api/auth.api.ts:17` | `authInfo` (`auth/auth.controller.ts:36`) | none (exempt) | ✅ Exists |
+| 7 | GET | `balance/adjustment` | `src/api/balance.api.ts:46` | `findAdjustments` (`modules/balance/balance.controller.ts:113`) | `BALANCE_ADJUSTMENT_ROLES` | ✅ Exists (B12). Called since 2026-12-06: the Balance Adjustment history |
+| 8 | POST | `balance/adjustment` | `src/api/balance.api.ts:36` | `createAdjustment` (`modules/balance/balance.controller.ts:98`) | `BALANCE_ADJUSTMENT_ROLES` | ✅ Exists (B12). Called since 2026-12-06: Balance Adjustment. Shapes confirmed against the frontend's types the same day |
+| 9 | GET | `balance/agent/:id` | `src/api/balance.api.ts:23` | `agentBalance` (`modules/balance/balance.controller.ts:140`) | `AGENT_READ_ROLES` | ✅ Exists |
+| 10 | GET | `balance/aggregate/agent` | `src/api/balance.api.ts:19` | `aggregateAgent` (`modules/balance/balance.controller.ts:81`) | `BALANCE_AGGREGATE_ROLES` | ✅ Exists |
+| 11 | GET | `balance/aggregate/internal` | `src/api/balance.api.ts:15` | `aggregateInternal` (`modules/balance/balance.controller.ts:63`) | `BALANCE_AGGREGATE_ROLES` | ✅ Exists |
+| 12 | GET | `balance/aggregate/merchant` | `src/api/balance.api.ts:27` | `aggregateMerchant` (`modules/balance/balance.controller.ts:72`) | `BALANCE_AGGREGATE_ROLES` | ✅ Exists |
+| 13 | GET | `balance/merchant/:id` | `src/api/balance.api.ts:31` | `merchantBalance` (`modules/balance/balance.controller.ts:126`) | `DASHBOARD_ROLES` | ✅ Exists |
+| 14 | GET | `common/div` | `src/api/config-common.api.ts:6` | `findManyByDiv` (`modules/config-common/config-common.controller.ts:21`) | `DASHBOARD_ROLES` | ✅ Exists |
+| 15 | GET | `fee/config` | `src/api/provider.api.ts:6` | `findAllConfig` (`modules/config-fee/config-fee.controller.ts:20`) | `BASE_FEE_READ_ROLES` | ✅ Exists |
+| 16 | POST | `login` | `src/api/auth.api.ts:7` | `login` (`auth/auth.controller.ts:26`) | public (`@PublicApi()`) | ✅ Exists |
+| 17 | GET | `merchant-detail` | `src/api/merchant.api.ts:14` | `findAll` (`modules/merchant-detail/merchant-detail.controller.ts:47`) | `MERCHANT_ADMIN_ROLES` | ✅ Exists |
+| 18 | GET | `merchant-detail/:id` | `src/api/merchant.api.ts:22` | `findOne` (`modules/merchant-detail/merchant-detail.controller.ts:76`) | `DASHBOARD_ROLES` | ✅ Exists |
+| 19 | GET | `merchant-detail/dropdown` | `src/api/merchant.api.ts:28` | `findAllNames` (`modules/merchant-detail/merchant-detail.controller.ts:66`) | `MERCHANT_ADMIN_ROLES` | ✅ Exists |
+| 20 | PATCH | `merchant-detail/update/:id` | `src/api/merchant.api.ts:62` | `update` (`modules/merchant-detail/merchant-detail.controller.ts:89`) | `MERCHANT_ADMIN_ROLES` | ✅ Exists |
+| 21 | PUT | `merchant-signature/allowed-ips` | `src/api/merchant-signature.api.ts:28` | `updateAllowedIps` (`modules/merchant-signature/merchant-signature.controller.ts:71`) | `MERCHANT_INTEGRATION_ROLES` | ✅ Exists |
+| 22 | GET | `merchant-signature/generate-secret-key` | `src/api/merchant-signature.api.ts:7` | `generateSharedSecretKey` (`modules/merchant-signature/merchant-signature.controller.ts:32`) | `MERCHANT_INTEGRATION_ROLES` | ✅ Exists |
+| 23 | POST | `merchant-signature/register-webhook-url` | `src/api/merchant-signature.api.ts:13` | `registerWebhookUrl` (`modules/merchant-signature/merchant-signature.controller.ts:44`) | `MERCHANT_INTEGRATION_ROLES` | ✅ Exists |
+| 24 | GET | `merchant-signature/status` | `src/api/merchant-signature.api.ts:21` | `status` (`modules/merchant-signature/merchant-signature.controller.ts:90`) | `MERCHANT_INTEGRATION_ROLES` | ✅ Exists |
+| 25 | POST | `merchant/:id/agent-shareholder` | `src/api/config-merchant.api.ts:27` | `upsertAgentShareholder` (`modules/config-merchant/config-merchant.controller.ts:77`) | `MERCHANT_TERMS_ROLES` | ✅ Exists |
+| 26 | GET | `merchant/:id/config` | `src/api/config-merchant.api.ts:6` | `findAllConfigByMerchantId` (`modules/config-merchant/config-merchant.controller.ts:50`) | `DASHBOARD_ROLES` | ✅ Exists |
+| 27 | POST | `merchant/:id/provider` | `src/api/config-merchant.api.ts:17` | `upsertProvider` (`modules/config-merchant/config-merchant.controller.ts:63`) | `MERCHANT_TERMS_ROLES` | ✅ Exists |
+| 28 | GET | `merchant/:id/settlement-policy` | `src/api/merchant-settlement-policy.api.ts:7` | `findAllSettlementPolicyByMerchantId` (`modules/config-merchant/config-merchant.controller.ts:113`) | `MERCHANT_TERMS_ROLES` | ✅ Exists |
+| 29 | POST | `merchant/:id/settlement-policy` | `src/api/merchant-settlement-policy.api.ts:20` | `upsertSettlementPolicy` (`modules/config-merchant/config-merchant.controller.ts:91`) | `MERCHANT_TERMS_ROLES` | ✅ Exists |
+| 30 | GET | `permissions` | `src/api/permission.api.ts:6` | `findAll` (`modules/permission/permission.controller.ts:31`) | `DASHBOARD_ROLES` | ✅ Exists (B17) |
+| 31 | GET | `permissions/:id` | `src/api/permission.api.ts:12` | `findOne` (`modules/permission/permission.controller.ts:59`) | `DASHBOARD_ROLES` | ✅ Exists |
+| 32 | GET | `permissions/me` | `src/api/auth.api.ts:12` | `findMine` (`modules/permission/permission.controller.ts:46`) | `DASHBOARD_ROLES` | ✅ Exists (B17). Called since 2026-12-04 by the ability store, which is why `permissions` and `/:id` can turn admin-only (B32 part 6) |
+| 33 | GET | `reconciliation/calculate` | `src/api/reconciliation.api.ts:42` | — | — | ❌ Missing, out of dashboard scope (B20) |
+| 34 | POST | `reconciliation/file-upload/csv` | `src/api/reconciliation.api.ts:53` | — | — | ❌ Missing, out of dashboard scope (B20) |
+| 35 | GET | `reconciliation/recon` | `src/api/reconciliation.api.ts:14` | — | — | ❌ Missing, out of dashboard scope (B20) |
+| 36 | GET | `reconciliation/unrecon` | `src/api/reconciliation.api.ts:28` | — | — | ❌ Missing, out of dashboard scope (B20) |
+| 37 | GET | `settlement/runs` | `src/api/settlement.api.ts:61` | `findAllRuns` (`modules/settlement/settlement.controller.ts:70`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists (B18). Called since 2026-12-06: the Runs tab |
+| 38 | GET | `settlement/runs/:runId/batches` | `src/api/settlement.api.ts:74` | `findBatchesByRun` (`modules/settlement/settlement.controller.ts:105`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists (B18). Called since 2026-12-06: a run's batches drawer |
+| 39 | GET | `settlement/runs/stuck` | `src/api/settlement.api.ts:69` | `findStuckRuns` (`modules/settlement/settlement.controller.ts:88`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists (B18). Called since 2026-12-06: the Stuck runs tab and its count |
+| 40 | POST | `settlement/settle` | `src/api/settlement.api.ts:78` | `settle` (`modules/settlement/settlement.controller.ts:121`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists (B8, 2026-12-03). Removed 2026-12-01, restored |
+| 41 | GET | `settlement/settled` | `src/api/settlement.api.ts:43` | `findAllSettled` (`modules/settlement/settlement.controller.ts:48`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists |
+| 42 | GET | `settlement/unsettled` | `src/api/settlement.api.ts:21` | `findAllUnsettled` (`modules/settlement/settlement.controller.ts:59`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists |
+| 43 | GET | `super-admin/base-fee` | `src/api/super-admin.api.ts:48` | `findAllBaseFee` (`super-admin/super-admin.controller.ts:60`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
+| 44 | POST | `super-admin/base-fee` | `src/api/super-admin.api.ts:53` | `upsertBaseFee` (`super-admin/super-admin.controller.ts:49`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
+| 45 | GET | `super-admin/provider` | `src/api/super-admin.api.ts:28` | `findAllProvider` (`super-admin/super-admin.controller.ts:113`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
+| 46 | POST | `super-admin/provider` | `src/api/super-admin.api.ts:38` | `upsertProvider` (`super-admin/super-admin.controller.ts:72`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
+| 47 | GET | `super-admin/provider-names` | `src/api/super-admin.api.ts:33` | `findAllProviderName` (`super-admin/super-admin.controller.ts:126`) | `ROLE.SUPER_ADMIN` | ✅ Exists (B24). Called since 2026-12-04 by Activate New Provider, which dropped its two hand-kept lists |
+| 48 | POST | `super-admin/provider/retire` | `src/api/super-admin.api.ts:43` | `retireProvider` (`super-admin/super-admin.controller.ts:91`) | `ROLE.SUPER_ADMIN` | ✅ Exists; refused while a window is in force or upcoming (B25) |
+| 49 | POST | `super-admin/register-admin` | `src/api/super-admin.api.ts:23` | `registerAdmin` (`super-admin/super-admin.controller.ts:33`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
+| 50 | POST | `super-admin/reset-password` | `src/api/super-admin.api.ts:18` | `resetPassword` (`super-admin/super-admin.controller.ts:41`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
+| 51 | GET | `super-admin/settlement-window` | `src/api/super-admin.api.ts:58` | `findAllSettlementWindow` (`super-admin/super-admin.controller.ts:158`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
+| 52 | POST | `super-admin/settlement-window` | `src/api/super-admin.api.ts:63` | `upsertSettlementWindow` (`super-admin/super-admin.controller.ts:140`) | `ROLE.SUPER_ADMIN` | ✅ Exists |
+| 53 | GET | `transactions/disbursement` | `src/api/transaction-disbursement.api.ts:22` | `findAll` (`modules/disbursement/disbursement.controller.ts:44`) | `DASHBOARD_ROLES` | ✅ Exists |
+| 54 | POST | `transactions/disbursement/notify-merchant` | `src/api/transaction-disbursement.api.ts:40` | `notifyMerchant` (`modules/disbursement/disbursement.controller.ts:115`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists (B9) |
+| 55 | POST | `transactions/disbursement/refresh-status` | `src/api/transaction-disbursement.api.ts:34` | `refreshStatus` (`modules/disbursement/disbursement.controller.ts:97`) | `TRANSACTION_OPERATOR_ROLES` | 🟡 422 `NOT_IMPLEMENTED` until B10 |
+| 56 | POST | `transactions/disbursement/resend-callback` | `src/api/transaction-disbursement.api.ts:28` | `resendCallback` (`modules/disbursement/disbursement.controller.ts:69`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists (B9, 2026-12-03). Removed 2026-12-01, restored |
+| 57 | POST | `transactions/disbursement/resolve` | `src/api/transaction-disbursement.api.ts:54` | `resolve` (`modules/disbursement/disbursement.controller.ts:156`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists (B10). Called since 2026-12-06: Resolve on PENDING payouts |
+| 58 | GET | `transactions/disbursement/stuck` | `src/api/transaction-disbursement.api.ts:47` | `findStuck` (`modules/disbursement/disbursement.controller.ts:138`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists (B10). Called since 2026-12-06: the Stuck tab. Shapes confirmed against the frontend's types the same day |
+| 59 | GET | `transactions/purchase` | `src/api/transaction-purchase.api.ts:14` | `findAll` (`modules/purchase/purchase.controller.ts:40`) | `DASHBOARD_ROLES` | ✅ Exists |
+| 60 | POST | `transactions/purchase/notify-merchant` | `src/api/transaction-purchase.api.ts:32` | `notifyMerchant` (`modules/purchase/purchase.controller.ts:113`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists (B9) |
+| 61 | POST | `transactions/purchase/refresh-status` | `src/api/transaction-purchase.api.ts:26` | `refreshStatus` (`modules/purchase/purchase.controller.ts:96`) | `TRANSACTION_OPERATOR_ROLES` | 🟡 422 `NOT_IMPLEMENTED` until B10 |
+| 62 | POST | `transactions/purchase/resend-callback` | `src/api/transaction-purchase.api.ts:20` | `resendCallback` (`modules/purchase/purchase.controller.ts:64`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists (B9, 2026-12-03). Removed 2026-12-01, restored |
+| 63 | GET | `transactions/topup` | `src/api/transaction-top-up.api.ts:32` | `findAll` (`modules/topup/topup.controller.ts:37`) | `DASHBOARD_ROLES` | ✅ Exists |
+| 64 | POST | `transactions/topup` | `src/api/transaction-top-up.api.ts:6` | `create` (`modules/topup/topup.controller.ts:58`) | `TOPUP_REQUESTER_ROLES` | ✅ Exists (B4) |
+| 65 | POST | `transactions/topup/approve` | `src/api/transaction-top-up.api.ts:12` | `approve` (`modules/topup/topup.controller.ts:73`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists (B5) |
+| 66 | POST | `transactions/topup/reject` | `src/api/transaction-top-up.api.ts:18` | `reject` (`modules/topup/topup.controller.ts:87`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists (B5) |
+| 67 | GET | `transactions/withdraw` | `src/api/transaction-withdrawal.api.ts:32` | `findAll` (`modules/withdraw/withdraw.controller.ts:40`) | `DASHBOARD_ROLES` | ✅ Exists |
+| 68 | POST | `transactions/withdraw` | `src/api/transaction-withdrawal.api.ts:6` | `create` (`modules/withdraw/withdraw.controller.ts:62`) | `WITHDRAW_REQUESTER_ROLES` | ✅ Exists (B6) |
+| 69 | POST | `transactions/withdraw/approve` | `src/api/transaction-withdrawal.api.ts:12` | `approve` (`modules/withdraw/withdraw.controller.ts:81`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists, `MANUAL` only; `API` is B31 |
+| 70 | POST | `transactions/withdraw/reject` | `src/api/transaction-withdrawal.api.ts:18` | `reject` (`modules/withdraw/withdraw.controller.ts:95`) | `TRANSACTION_OPERATOR_ROLES` | ✅ Exists (B7) |
+| 71 | POST | `user/admin/register-agent` | `src/api/agent.api.ts:29` | `registerAgent` (`modules/user/user.controller.ts:94`) | `AGENT_ADMIN_ROLES` | ✅ Exists |
+| 72 | POST | `user/admin/register-merchant` | `src/api/merchant.api.ts:34` | `registerMerchant` (`modules/user/user.controller.ts:81`) | `MERCHANT_REGISTRAR_ROLES` | ✅ Exists (B3) |
+| 73 | POST | `user/change-password` | `src/api/user.api.ts:11` | `changePassword` (`modules/user/user.controller.ts:66`) | `DASHBOARD_ROLES` | ✅ Exists (B11) |
+| 74 | GET | `user/profile` | `src/api/user.api.ts:6` | `profile` (`modules/user/user.controller.ts:36`) | `DASHBOARD_ROLES` | ✅ Exists |
+| 75 | PATCH | `user/profile` | `src/api/user.api.ts:15` | `updateProfile` (`modules/user/user.controller.ts:49`) | `DASHBOARD_ROLES` | ✅ Exists (B11) |
 
-**Backend route nothing calls:** since B12, `POST` and `GET balance/adjustment` (`modules/balance/balance.controller.ts:98`, `:113`), and since B10 `GET transactions/disbursement/stuck` and `POST transactions/disbursement/resolve` (`modules/disbursement/disbursement.controller.ts:138`, `:156`), until the frontend builds their screens. Since item 7, also `GET super-admin/provider-names` (`super-admin/super-admin.controller.ts:126`, B24) and `GET permissions/me` (`modules/permission/permission.controller.ts:46`, B17), until the frontend switches to them. Since B18, also `GET settlement/runs`, `/runs/stuck` and `/runs/:runId/batches` (`modules/settlement/settlement.controller.ts:70`, `:88`, `:105`), until the frontend builds their screens. `GET merchant/:merchantId/interval`, the leftover, was removed in B30 (2026-12-03). `GET app` and `GET health` are infrastructure.
+**Backend route nothing calls: none, since 2026-12-06.** The nine that had none are rows 7 and 8 (B12), 57 and 58 (B10), 37, 38 and 39 (B18), 32 (B17) and 47 (B24): the frontend switched to B17's and B24's routes on 2026-12-04 and built B12's, B10's and B18's screens on 2026-12-06. `GET merchant/:merchantId/interval`, the leftover, was removed in B30 (2026-12-03). `GET app` and `GET health` are infrastructure, and `POST login` and `POST auth-info` carry no role list by design.
 
 Backend handler paths are relative to `apps/dashboard/src/`.

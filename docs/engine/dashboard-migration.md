@@ -6,6 +6,36 @@ Source of truth for "what to migrate" is the frontend's own API client layer at 
 
 ---
 
+## Update — 2026-12-06 full comparison (frontend side)
+
+Backend `d41fb0a` (`dev`) against frontend `f31f0d4`, the frontend's 21 commits since `c570928` included. Both sides were re-listed from the code rather than from the previous pass: every route in `apps/dashboard/src/**/*.controller.ts` with its `@Roles()` list, and every call in `src/api/*.api.ts`.
+
+**The contract has not moved.**
+
+| | Count | |
+|---|---|---|
+| Callable dashboard routes | 71 | Plus `GET app` and `GET health`, infrastructure |
+| Frontend calls | 79 | 75 to us, 4 to the external region API (`emsifa.com`), called from the browser |
+| ✅ Matched and working | 69 | |
+| 🟡 Matched, not built | 2 | `refresh-status` on purchases and payouts: 422 until B10 item 1 |
+| ❌ No route | 4 | Reconciliation (D5, B20) |
+| **Backend routes with no caller** | **0** | Was 9. First time it has been zero |
+
+**What changed since 2026-12-03, all on the frontend:**
+
+- **The nine routes that had no caller have one.** The frontend switched to `GET permissions/me` (B17) and `GET super-admin/provider-names` (B24) on 2026-12-04, and built the screens for `balance/adjustment` (B12), `transactions/disbursement/{stuck,resolve}` (B10) and `settlement/runs{,/stuck,/:runId/batches}` (B18) on 2026-12-06.
+- **Three contracts stop being proposals.** B12's, B10's and B18's shapes were written without a screen to check them against, and this doc said so. The frontend has now compared `balance-adjustment.dto.ts`, `resolve-disbursement.dto.ts` and `settlement-run.dto.ts` field by field against its own types — `SettlementRunDto`'s 18 fields and `SettlementBatchDto`'s 9 among them — and every field matches, `olderThanHours`'s 1-to-8760 range and `entryId`-as-string included. They are in use now, so changing them is a breaking change.
+- **Six notes we left for the frontend are discharged:** B7's "disable Approve via API on every row", B11's 16-character minimum, B13's `String(values.receiptImage)`, B17's item 1, B24's two hand-kept provider lists, and B32's security headers. `new-task-backend.md` records each against its task.
+- **One is still open:** B30's `BASE_FEE_READ_ROLES` waits on the merchant config page loading `fee/config` for admins only. `useProviders()` is still called unconditionally in `config-merchant-provider/index.tsx`, so a MERCHANT can still read every provider's base rates. It is the frontend's T5 and our Open decisions question 26.
+- **D8's frontend half is done,** which unblocks our half: make `GET permissions` and `/:id` admin-only. Nothing calls either one — `fetchPermissionAll()` and `fetchPermissionById()` still have no caller at `f31f0d4`. It is also B32's part 6.
+- **D37's frontend half is done:** security headers shipped on 2026-12-06, the same day this task was written. What the frontend still owes on B32 is one call, `POST logout`, once our part 2 gives it something to call.
+
+**Nothing is asked of us by the frontend's own new work:** an AI workflow with Playwright browser tests, a fresh-eyes reviewer and commit guards (`f31f0d4`), and the 2026-12-04/05/06 bug fixes in its tracker (confirm dialogs and double-click guards on money actions, request-driven loading, Bulk Settlement, `page`/`size` on the settlement lists, one toast per error, no secrets in the console, and a login form that no longer refuses valid passwords).
+
+**Its tracker was rewritten from this pass** and re-sorted by status: To do now (T1–T16), Ready to build (empty), Partly done (P1–P6), Done, then Waiting (W1–W18) and backend facts. Our old references to "its To do #N" and "its Optional X" are stale; the new labels are in `new-task.md`.
+
+---
+
 ## Update — 2026-12-06 security check of login and sessions (frontend side)
 
 The frontend removed its login form's password pattern on 2026-12-06: it capped passwords at 16 characters, though SUPER_ADMIN and ADMIN need at least 16 (B11), and refused `=`, which the frontend's own generator uses. That raised the question whether anything else stood between a caller and the database, so the login path was read end to end on `dev` (`2baea7a`). Browser checks never protect the API: anyone can post to `/login` directly.
@@ -27,7 +57,7 @@ The frontend removed its login form's password pattern on 2026-12-06: it capped 
 | 5 | Swagger is public in production at `/swag-rwz` | `main.ts` |
 | 6 | `GET permissions` and `/:id` are still open to every role. Unblocked: the frontend calls `permissions/me` since 2026-12-04 (D8) | `permission.controller.ts` |
 
-**The frontend's share** is its To do #2: security headers in its `nginx.conf`, none today. The token sits in `localStorage`, so a Content-Security-Policy is its guard against XSS until gap 2 is closed. It found no XSS sink: no `dangerouslySetInnerHTML`, and the only `innerHTML` writes a fixed loading animation.
+**The frontend's share was security headers in its `nginx.conf`, and it shipped them the same day** (`47f989f`): a Content-Security-Policy, `X-Frame-Options: DENY`, `nosniff`, a Referrer-Policy and HSTS on every response, from an `nginx-security-headers.conf` both `location` blocks `include`, checked against real nginx serving a build. The token sits in `localStorage`, so that CSP is its guard against XSS until gap 2 is closed. It found no XSS sink: no `dangerouslySetInnerHTML`, and the only `innerHTML` writes a fixed loading animation. **What it still owes is one call,** `POST logout`, once gap 2 gives it something to call.
 
 ---
 
@@ -412,6 +442,8 @@ This is item 9 of the Suggested order in [new-task-backend.md](new-task-backend.
 
 The frontend has no screen for these yet. **This block is a proposed contract:** change requests are welcome before a screen is built against it.
 
+> **Superseded 2026-12-06:** the frontend built the Runs and Stuck runs tabs against these shapes, field for field. The contract is in use — changing a field here is now a breaking change.
+
 **The routes**, all SUPER_ADMIN and ADMIN only, like the rest of `settlement/*` (`TRANSACTION_OPERATOR_ROLES`):
 
 | Route | Answers |
@@ -693,6 +725,8 @@ B10's other half is still open: asking the provider for a payout's status, and w
 
 The frontend has no screen for these yet. This block is the contract.
 
+> **Superseded 2026-12-06:** the frontend built the Stuck payouts tab and its resolve dialog against these shapes, field for field. The contract is in use — changing a field here is now a breaking change.
+
 **The routes:**
 
 | Route | Roles | Effect |
@@ -831,6 +865,8 @@ Notify Merchant can then try again.
 This is B12 of [new-task-backend.md](new-task-backend.md), item 5 of its Suggested order. An admin can now correct any holder's balance by hand, with a mandatory reason, and read the history of those corrections. That closes D22's last open item, so D22 is settled.
 
 The frontend has no screen for this yet. This block is the contract to build one against.
+
+> **Superseded 2026-12-06:** the frontend built the Balance Adjustment screen against these shapes, field for field. The contract is in use — changing a field here is now a breaking change.
 
 **The routes:**
 
@@ -2148,6 +2184,8 @@ Section 7's progress checklist below still says "35 of 38 ported" — that line 
 
 *2026-12-01: "stubbed" is now 0 (B8, B9). Rows 44 and 47 are built, rows 43 and 46 answer 422 until B10, and rows 42, 45 and 48 are removed.* *2026-12-03: rows 42, 45 and 48 are restored and built (the fifth change), so of rows 40–48 only 43 and 46 are still unbuilt.*
 
+**Update (2026-12-06): this inventory's 53 endpoints are no longer the whole surface, and that is fine.** The frontend now makes 75 calls to us against 71 routes, counting everything added backend-first since §2.6 was written — the super-admin routes (§2.7), the merchant settlement policy (§2.8), the self-service pair (§2.9), and B10's, B12's and B18's reads and writes. The live call-by-call matrix is `new-task-backend.md`'s Appendix A, regenerated from both codebases on 2026-12-06; §2 is kept as the migration's own history. Every route we serve has a caller as of that date.
+
 ### 2.7 Backend-first: super-admin routes (added 2026-11-05 → 2026-11-09)
 
 New `SuperAdminController` (`apps/dashboard/src/super-admin`). It has no legacy equivalent. **It has frontend callers since `e8fc4da` (2026-11-20)**: the SUPER_ADMIN-only "Super Admin" menu has one screen per route group, and the caller column below names each function. The rows are still not folded into §2.6's 49 in-scope totals, which predate them. All nine are `@Roles(ROLE.SUPER_ADMIN)` at class level, and that **is enforced** (`RolesGuard` is registered). Every array endpoint uses `ParseDtoArrayPipe` plus service-level batch checks. In practice:
@@ -2366,8 +2404,8 @@ Thirty-seven entries (D1–D37), each a real defect or ambiguity found while rea
 |---|---|---|---|
 | **D34** | Settlement doesn't honour a method's own policy while the merchant's `'*'` policy is `INSTANT`/`FIXED_DELAY`/`SCHEDULED` (build-order 10b), and it settles purchase methods only | **You:** review the wildcard-claim fix before `dev` next reaches `main` (B14, `636a870` on `dev`, built 2026-12-03: a `'*'` run skips methods with their own policy), and decide whether the policy POST should refuse non-purchase methods (B27). **Frontend:** done (`d35773d`) — the tab warns, offers purchase methods only, and the `INSTANT` hint is fixed; remove the warning once B14 reaches `main` | A `'*'` `INSTANT` merchant with a `QRIS` delay is paid for QRIS within ten minutes: the early payout the design exists to prevent. Latent, because no merchant with that shape has purchases yet |
 | **D10** | ~~`prisma migrate` unusable repo-wide~~ — **fixed**; one item remains | **You** | Decide how to baseline: the dev DB has tables (from `db push`) but no migration history |
-| **D8** | `GET permissions` serves two opposite needs from one URL. `GET permissions/me` is built (B17, 2026-12-03) | **Frontend:** point `getPermissionByAuthInfo()` at `/me`. **You, after that:** make `GET permissions` admin-only | Every signed-in user gets the full admin menu client-side. UI-only, not a data breach |
-| **D37** | Login and sessions: no per-account throttle, tokens can't be revoked, unknown emails answer faster, credentials accepted in the query string, Swagger public in production (found 2026-12-06) | **You:** B32. **Frontend:** security headers in `nginx.conf` (its To do #2) | `POST login` can be guessed at 20 requests a second per IP; a stolen or orphaned token works for 12 hours |
+| **D8** | `GET permissions` serves two opposite needs from one URL. `GET permissions/me` is built (B17, 2026-12-03) and the frontend switched to it (2026-12-04) | **You, and nothing blocks it:** make `GET permissions` and `/:id` admin-only. Confirmed 2026-12-06 that nothing calls either. Also B32's part 6 | Every signed-in user gets the full admin menu client-side. UI-only, not a data breach |
+| **D37** | Login and sessions: no per-account throttle, tokens can't be revoked, unknown emails answer faster, credentials accepted in the query string, Swagger public in production (found 2026-12-06) | **You:** B32, all of it. **Frontend:** security headers ✅ done 2026-12-06 (`47f989f`); it owes only a `POST logout` call once your part 2 lands | `POST login` can be guessed at 20 requests a second per IP; a stolen or orphaned token works for 12 hours |
 
 > **D17, D18, D19, D23, D24, and D15 are settled.** D22 is settled too (2026-12-02): its read side and admin profit view were done earlier, and manual adjustment is built (B12). D21 is settled (2026-11-30): withdrawal writes are built, with `API` approval left to B31. D32 and its frontend half D33 are both settled. D34's frontend half is done; its backend half is built and held for review (B14, 2026-12-03). D25 is settled (2026-11-20). D35 is settled (2026-12-03): every item is fixed on the frontend. D3 and D29 are settled (2026-11-30). D36 is settled (2026-12-01): both self-service routes are built (B11).
 
@@ -2405,7 +2443,7 @@ Thirty-seven entries (D1–D37), each a real defect or ambiguity found while rea
 | D21 | The frontend's withdrawal create/approve flow (bank or USDT, API or manual approval) had no backend contract, and the routes were missing or stubs | **Settled 2026-11-30.** The create body is `{ nominal, paymentMethodName: TRANSFERBANK \| USDT, bankCode?, accountNumber?, accountHolderName? }`, in the listing's own names. Create reserves the amount plus fees; `MANUAL` approval completes it; reject releases it. `API` approval is refused until B31. The frontend switches to the new body. See the write-up and the 2026-11-30 (second change) block |
 | D3 | Authorization was authentication only: most routes carried no enforced role, and no read was limited to the caller's own data | **Fixed 2026-11-30.** Every dashboard route carries a `@Roles()` list from `auth.constant.ts` (D9), guarded by `auth/roles-coverage.spec.ts`. `CallerScopeService` limits every read: a MERCHANT to itself, an AGENT to itself and its merchants, with a 403 for anyone else's id. `@CheckPolicies()` stays decoration. See the write-up and the 2026-11-30 block |
 | D29 | Dashboard registration hardcoded a shared password, `createAgent` sent the bank name as `bankCode`, and only AGENT could register a merchant | **Fixed on both sides.** The frontend parts landed by 2026-11-24. On 2026-11-30 `MERCHANT_REGISTRAR_ROLES` became `[SUPER_ADMIN, ADMIN]`: an agent now gets a 403, and `registerMerchant` no longer writes a 0% registrar shareholder. See the write-up |
-| D36 | Self-service change-password and edit-profile didn't exist on the backend, while the frontend already called both against its own mock | **Built 2026-12-01 (B11).** `PATCH user/profile` and `POST user/change-password`, on the caller's own account only. A wrong current password is a 422; the email check ignores the caller's own row; SUPER_ADMIN and ADMIN need 16 characters. The frontend's forms work unchanged, and its Optional H raises its rule to 16 for both admin roles. See the write-up and the 2026-12-01 block |
+| D36 | Self-service change-password and edit-profile didn't exist on the backend, while the frontend already called both against its own mock | **Built 2026-12-01 (B11).** `PATCH user/profile` and `POST user/change-password`, on the caller's own account only. A wrong current password is a 422; the email check ignores the caller's own row; SUPER_ADMIN and ADMIN need 16 characters. The frontend's forms work unchanged, and it raised its own rule to 16 for both admin roles on 2026-12-04 (its old To do #3, now under Done › Accounts). See the write-up and the 2026-12-01 block |
 | D35 | The Super Admin screens couldn't bring a partner live in production: no way to activate a never-configured provider, add a base fee, or enter windows safely | **Fixed on the frontend, in six items** (`1b0b039`, `4b60f52`, `72b523f`, `f91ce2c`, `dbc21b7`, `5bba869`), checked 2026-12-03. The backend added the provider-names endpoint and the retire guard it suggested (B24, B25) |
 
 ---
@@ -2485,11 +2523,11 @@ The lib's barrel was also broken (it exported two files that never existed), so 
 
 **Revisited 2026-12-06 (D37):** the status code is not the only effect. `passport-local` also reads `email` and `password` from the query string, which is logged with `req.url`, and a non-string `email` reaches Prisma and answers 500. D37 asks for body-only, string-only credentials; objects are already refused, so this was never an injection path.
 
-### D8 — `GET permissions` serves two different needs → **half done 2026-12-03: `GET permissions/me` is built (B17); `GET permissions` turns admin-only once the frontend switches**
+### D8 — `GET permissions` serves two different needs → **half done: `GET permissions/me` is built (B17, 2026-12-03) and the frontend switched to it (2026-12-04); `GET permissions` and `/:id` turning admin-only is ours, and nothing blocks it**
 
-> **2026-12-03 (B17):** `GET permissions/me` returns the rows assigned to the caller's role, the same shape as `GET permissions`. A row with no role goes to nobody. `GET permissions` is unchanged for now.
-> - **Frontend:** point `getPermissionByAuthInfo()` at `/me`. `fetchPermissionAll()` stays on `GET permissions`.
-> - **Backend, after that:** make `GET permissions` (and `/:id`) admin-only.
+> **2026-12-03 (B17):** `GET permissions/me` returns the rows assigned to the caller's role, the same shape as `GET permissions`. A row with no role goes to nobody.
+> - **Frontend: ✅ done 2026-12-04** (`03a3c34`). `getPermissionByAuthInfo()` calls `/me`, and its mock answers it with the signed-in account's own role's rows. The change also fixed a timing bug of its own: the ability guard used to set the ability in an effect's cleanup, so it lagged one change behind and stayed empty after login.
+> - **Backend, now unblocked:** make `GET permissions` and `/:id` admin-only. Re-checked at frontend `f31f0d4` on 2026-12-06: nothing calls either route. `fetchPermissionAll()` and `fetchPermissionById()` in `src/store/permission.ts` still have no caller, so the change breaks nothing. It is B32's part 6.
 
 The frontend calls this one endpoint from two places with opposite intentions:
 
@@ -4223,7 +4261,7 @@ It is latent: the only UAT merchant with both shapes (merchant 28) has no purcha
 - Restrict the fan-out to purchase methods. This is 10b's narrow fix, and it also silences the `TRANSFERBANK` error on every tick. ✅ **Done 2026-12-03 (B26):** `runsFor()` fans a `'*'` `FOLLOW_UPSTREAM` policy out over `PURCHASE_PAYMENT_METHOD_NAMES` only. The first item, the wildcard claim itself, is still open (B14).
 - **Question:** should `POST merchant/:merchantId/settlement-policy` refuse a non-purchase `paymentMethodName`? The base-fee POST already checks transaction types.
 
-**Related, no action (10a):** a new policy skips any boundary before its `effectiveFrom`. So a `FOLLOW_UPSTREAM` merchant can sit at a large PENDING with no AVAILABLE until the provider's next settlement time. That is correct, and worth a line in the tab's hint (an optional frontend item, still open as Optional A in `new-task.md`).
+**Related, no action (10a):** a new policy skips any boundary before its `effectiveFrom`. So a `FOLLOW_UPSTREAM` merchant can sit at a large PENDING with no AVAILABLE until the provider's next settlement time. That is correct, and worth a line in the tab's hint. ✅ **Done on the frontend:** `merchant.modeFOLLOW_UPSTREAMHint` says a large Pending balance with nothing yet Available right after switching to this mode is expected, not an error, in both languages. (This was never the frontend's Optional A, which was the raw payment-method `explain`, now its T7.)
 
 ---
 
@@ -4373,7 +4411,7 @@ Found by the frontend's 2026-12-06 security check, while removing a login-form r
 - **Swagger:** `/swag-rwz` is mounted in every environment. Turn it off in production, or put it behind auth.
 - **`GET permissions`:** make it and `/:id` admin-only now that the frontend has switched (D8, B17).
 
-**Who acts:** you. The frontend's half, security headers in `nginx.conf`, is its To do #2.
+**Who acts:** you. The frontend's half, security headers in `nginx.conf`, is ✅ done (2026-12-06, `47f989f`); it tracks the `POST logout` call as its W18, waiting on this entry's second item.
 
 ---
 
@@ -4413,7 +4451,7 @@ The output carries a `DO NOT EDIT` banner. Edit the source schemas, then re-run.
 - [x] Schema merge automated (`prisma:merge:dashboard`); Money/Percentage precision synced from the source schemas
 - [x] `libs/date-time` removed, `DateHelper` moved into the dashboard
 - [x] **`user`** — `GET user/profile`, `POST user/admin/register-merchant`, `POST user/admin/register-agent` (endpoints 4-6); since 2026-12-01 also `PATCH user/profile` and `POST user/change-password` (rows 65-66, B11)
-- [x] **`permission`** — `GET permissions`, `GET permissions/:id` (endpoints 2-3); since 2026-12-03 also `GET permissions/me` (B17), which the frontend hasn't switched to yet
+- [x] **`permission`** — `GET permissions`, `GET permissions/:id` (endpoints 2-3); since 2026-12-03 also `GET permissions/me` (B17), which the frontend switched to on 2026-12-04, so the other two can turn admin-only (D8, B32 part 6)
 - [x] **`agent-detail`** — list, dropdown, by-userId, update (endpoints 7-10)
 - [x] **`merchant-detail`** — paginated list + filter, dropdown, by-userId, update (endpoints 11-14)
 - [x] **`merchant-signature`** — secret rotation, webhook URL registration (endpoints 15-16)
@@ -4421,9 +4459,9 @@ The output carries a `DO NOT EDIT` banner. Edit the source schemas, then re-run.
 - [x] **`config-agent`** — `GET agent/:agentId/merchants` (endpoint 17)
 - [x] **`config-fee`** — `GET fee/config` (endpoint 19)
 - [x] **`config-merchant`** — config, fee upsert, shareholder upsert (endpoints 21-23); the leftover interval route (endpoint 20) was removed on 2026-12-03 (B30)
-- [x] **`balance`** — 3 aggregates + 2 per-holder (endpoints 24-28); since 2026-12-02 also `POST` and `GET balance/adjustment` (B12), which the frontend has no screen for yet
-- [x] **`purchase` / `topup` / `withdraw` / `disbursement`** — listings (endpoints 29, 30, 34, 36); since 2026-12-02 also `POST transactions/disbursement/resolve` and `GET transactions/disbursement/stuck` (B10), which the frontend has no screen for yet; since 2026-12-03 resend callback is real for purchases and payouts (rows 42, 45, B9)
-- [x] **`settlement`** — settled / unsettled (endpoints 37-38); since 2026-12-03 also `GET settlement/runs`, `/runs/stuck` and `/runs/:runId/batches` (B18), which the frontend has no screen for yet, and `POST settlement/settle` (row 48, B8), which queues runs under each merchant's policy
+- [x] **`balance`** — 3 aggregates + 2 per-holder (endpoints 24-28); since 2026-12-02 also `POST` and `GET balance/adjustment` (B12), whose screen the frontend built on 2026-12-06 and whose DTO it confirmed field by field the same day
+- [x] **`purchase` / `topup` / `withdraw` / `disbursement`** — listings (endpoints 29, 30, 34, 36); since 2026-12-02 also `POST transactions/disbursement/resolve` and `GET transactions/disbursement/stuck` (B10), whose screen the frontend built on 2026-12-06 and whose DTO it confirmed the same day; since 2026-12-03 resend callback is real for purchases and payouts (rows 42, 45, B9)
+- [x] **`settlement`** — settled / unsettled (endpoints 37-38); since 2026-12-03 also `GET settlement/runs`, `/runs/stuck` and `/runs/:runId/batches` (B18), whose screens the frontend built on 2026-12-06 and whose DTOs it confirmed field by field the same day, and `POST settlement/settle` (row 48, B8), which queues runs under each merchant's policy
 - [x] **The 3 transaction write endpoints** (31, 32/33, 35): `POST transactions/topup`, `POST transactions/topup/{approve,reject}`, `POST transactions/withdraw`. Built 2026-11-30, together with real withdrawal approve and reject (rows 40, 41); `API` approval is left to B31
 
 **38 of 38 endpoints ported** (2026-11-30). The write path is done, apart from withdrawal approval by `API` (B31) and the stubbed callback actions (rows 42–48). *2026-12-01: those are decided (B8, B9). Notify merchant is built (rows 44, 47), refresh status answers 422 until B10 (rows 43, 46), and settle and resend callback are removed (rows 42, 45, 48).* *2026-12-03: settle and resend callback are restored and built (rows 42, 45, 48). Only refresh status (rows 43, 46, B10) and `API` approval (B31) are left.*
