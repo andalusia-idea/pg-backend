@@ -1,0 +1,12 @@
+## Update — 2026-11-02 post-pull comparison
+
+Compared backend `apps/dashboard`, all five `docs/batch/` guides, and frontend commit `457c199` against backend commit `503a602` (current dashboard DTO state includes the D19 fix in `050ee0b`). The current task list is `PG-Dashboard/new-task.md`; its opening section separates completed, partial, and remaining work. The detailed notes below are retained as history.
+
+- **D18/D19/D23/D24 frontend contract changes are complete.** Frontend commit `b3f7efc` aligns transaction and settlement types, tables, and exports with the canonical transaction DTOs; top-up metadata and dashboard `reconciliationAt` references are removed. Merchant create/detail no longer uses the deleted interval fields. The separate reconciliation module keeps its separate contract.
+- **Backend commit `503a602` changes webhook handling only.** Purchase/disbursement webhook services now use callback payload statuses directly rather than confirming status with the provider. It adds no dashboard route or request/response shape change, so there is no direct frontend DTO task from this commit.
+- **Balance Step 12 is partial across the stack.** Backend reads now use `BalanceSnapshot` and return `balanceReserved`; frontend balance types still omit that field and model the money values/holder IDs differently. The frontend screens still show active/pending only. The agent detail query still filters `holderType: MERCHANT`, so fix that backend defect before relying on agent balances. Admin profit/adjustment endpoints and run/batch read routes do not exist yet.
+- **Settlement Steps 10–11 are live; Step 15 cleanup is complete.** The implementation guide's status table still calls Step 15 planned, which is stale relative to commit `409adcc` and the merged Prisma schema. Steps 13–14 remain roadmap items without frontend-facing contracts.
+- **Remaining current frontend tasks:** remove the stale `SETTLEMENT_PURCHASE` enum; stop presenting `POST settlement/settle` as a successful real operation (it remains a no-op); keep the settlement-policy screen mock-backed until dashboard policy routes exist; and defer run/batch history and export/comparison UI until those APIs are specified.
+- **Withdrawal read alignment is complete; write behavior is not.** The listing now uses the backend response names. The dashboard still has no withdrawal create route, and approve/reject remain stubs that ignore `approvalMethod`.
+
+---

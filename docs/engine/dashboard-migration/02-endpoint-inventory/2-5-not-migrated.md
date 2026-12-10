@@ -1,0 +1,9 @@
+### 2.5 Not migrated
+
+- **Reconciliation** (`GET reconciliation`, `GET reconciliation/calculate`, `POST reconciliation/file-upload/csv`) — **out of dashboard scope**. The business requirement is still under discussion, and the intent is a separate dedicated app (NestJS or Go, chosen for concurrency and a small memory footprint) that will also own scheduled / background file generation. Revisited only after everything else lands. See D5.
+
+  > **Correction:** the frontend's actual calls (`reconciliation.api.ts`) are `GET reconciliation/recon`, `GET reconciliation/unrecon`, `GET reconciliation/calculate`, and `POST reconciliation/file-upload/csv` — four calls, not three, and the first one is `reconciliation/recon`, not bare `reconciliation`. `reconciliation/unrecon` was missing from this list entirely. Doesn't change the D5 scope decision — still deferred to the dedicated reconciliation app — but the path here was wrong and incomplete. Separately: the standalone `apps/settlerecon` microservice referenced elsewhere in this doc (§2.4's intro) no longer exists in this repo on `dev` (removed per the "Remove SettleRecon Apps" commit) — doesn't affect the dashboard's own `settlement` module, which is self-contained, but the settlerecon `schema.prisma` this doc cites for verification is no longer available to re-check.
+
+- **Region lookup** (`getProvinces`/`getRegencies`/`getDistricts`/`getVillages`) — the frontend calls `emsifa.com/api-wilayah-indonesia` **directly** from the browser, no backend involvement. Nothing to port.
+- **CSV export endpoints** — legacy has `GET transactions/{purchase,topup,withdraw,disbursement}/csv`. The frontend doesn't call them yet. Not migrating now; noted here because they're an obvious near-future ask.
+- **`:id/detail` endpoints** — legacy has per-transaction detail routes the frontend doesn't call. Same treatment.
