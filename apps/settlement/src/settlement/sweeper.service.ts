@@ -3,29 +3,9 @@ import { Cron } from '@nestjs/schedule';
 import { PrismaClient, SettlementRunStatusEnum } from '@transaction/prisma';
 import { PRISMA_MASTER_TRANSACTION_PROVIDER_KEY } from '../database';
 import { CronHeartbeat } from './cron-heartbeat';
-
-/**
- * How long a run may sit in `RUNNING` before it is presumed abandoned.
- *
- * The sweeper's cron must fire more often than this, or a crashed run waits
- * longer than it needs to - every 5 minutes gives three chances per window.
- *
- * Long enough that a slow-but-alive run is not stolen from underneath itself. A
- * run settles up to 500 purchases per batch and loops, so fifteen minutes is
- * generous for a merchant with a normal backlog and still short enough that a
- * pod killed mid-run does not strand a day's money.
- */
-const STALE_AFTER_MINUTES = 15;
-
-/**
- * How many times a run may be attempted before it is given up on.
- *
- * Without this a merchant whose settlement genuinely cannot complete - a
- * malformed policy, a purchase the claim keeps choking on - cycles between
- * RUNNING and PENDING forever, and every tick it is picked up is a tick some
- * other merchant was not.
- */
-const MAX_ATTEMPTS = 3;
+// In a file of their own so the dashboard's stuck-runs view reads the same two
+// numbers this sweeper acts on.
+import { MAX_ATTEMPTS, STALE_AFTER_MINUTES } from './settlement-run.constant';
 
 /** Minutes between ticks. Must match SWEEPER_CRON. */
 const SWEEPER_INTERVAL_MINUTES = 5;

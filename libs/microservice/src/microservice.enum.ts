@@ -86,6 +86,8 @@ export const ProviderNameEnum = {
   MOTIONPAY: 'MOTIONPAY',
   TELEANJAR: 'TELEANJAR',
   JATELINDO: 'JATELINDO',
+  SBI: 'SBI',
+  NOBU: 'NOBU',
   // INACASH: 'INACASH',
   // PDNT1: 'PDNT1',
   // ZIPAY: 'ZIPAY',
@@ -93,6 +95,25 @@ export const ProviderNameEnum = {
 } as const;
 export type ProviderNameEnum =
   (typeof ProviderNameEnum)[keyof typeof ProviderNameEnum];
+
+/**
+ * Providers in the enum that cannot carry real traffic yet, so activating one
+ * and adding base fees would route merchants to a partner that cannot move the
+ * money. `GET super-admin/provider-names` reports them as `integrated: false`,
+ * and the frontend warns before activating one.
+ *
+ * - SBI: the payout route exists, but there is no `SBI_BASE_URL`, status
+ *   checker or `uat-local` fake (`docs/upstream/sbi.md` §6).
+ * - NOBU: auth and signature only. `PurchaseQrisService.route()` handles
+ *   MOTIONPAY alone.
+ *
+ * Remove a name once it passes its UAT flow (B16 in
+ * `docs/engine/new-task-backend.md`).
+ */
+export const PROVIDERS_NOT_YET_INTEGRATED: readonly ProviderNameEnum[] = [
+  ProviderNameEnum.SBI,
+  ProviderNameEnum.NOBU,
+];
 
 export const EWalletEnum = {
   DANA: 'DANA',
@@ -112,8 +133,6 @@ export const PaymentMethodNameEnum = {
   VIRTUALACCOUNT: 'VIRTUALACCOUNT',
   DIRECTEWALLET: 'DIRECTEWALLET',
   TRANSFERBANK: 'TRANSFERBANK',
-  // TRANSFEREWALLET: 'TRANSFEREWALLET',
-  /// TODO Tolong remind saya tentang ini, new business plan
   TRANSFEREWALLET_DANA: 'TRANSFEREWALLET_DANA',
   TRANSFEREWALLET_GOPAY: 'TRANSFEREWALLET_GOPAY',
   TRANSFEREWALLET_OVO: 'TRANSFEREWALLET_OVO',
@@ -137,6 +156,31 @@ export const isEWalletPaymentMethod = (
   paymentMethodName: string,
 ): paymentMethodName is PaymentMethodNameEnum =>
   paymentMethodName.startsWith('TRANSFEREWALLET');
+
+/**
+ * The payment methods a `PurchaseTransaction` can carry: those whose
+ * `config.PaymentMethod.transactionTypes` is `{PURCHASE}`, as
+ * `20261105200000_provider_and_payment_methods` seeds them. Every other method
+ * is a payout rail.
+ *
+ * A hand copy of that column, because the reader that needs it cannot read the
+ * table: `apps/settlement` deliberately has no config Prisma provider (its
+ * `database.module.ts` budgets the connections). Settlement only ever claims
+ * purchases, so its enqueuer uses this to keep a `'*'` `FOLLOW_UPSTREAM` policy
+ * off the payout rails. A new purchase method goes here in the same change
+ * that adds it to the enum and the migration.
+ */
+export const PURCHASE_PAYMENT_METHOD_NAMES = [
+  PaymentMethodNameEnum.QRIS,
+  PaymentMethodNameEnum.VIRTUALACCOUNT,
+  PaymentMethodNameEnum.DIRECTEWALLET,
+] as const satisfies readonly PaymentMethodNameEnum[];
+
+/** Whether a payment method can carry a purchase. See `PURCHASE_PAYMENT_METHOD_NAMES`. */
+export const isPurchasePaymentMethod = (paymentMethodName: string): boolean =>
+  (PURCHASE_PAYMENT_METHOD_NAMES as readonly string[]).includes(
+    paymentMethodName,
+  );
 
 export const paymentMethodByBankCode = (bankCode: string) => {
   switch (bankCode) {

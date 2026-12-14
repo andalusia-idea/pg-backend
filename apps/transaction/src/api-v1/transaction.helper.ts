@@ -254,6 +254,8 @@ const providerNameMapper = (providerName: ProviderNameEnum): string => {
   if (ProviderNameEnum.MOTIONPAY === providerName) return 'MTNPY';
   if (ProviderNameEnum.TELEANJAR === providerName) return 'TLNJR';
   if (ProviderNameEnum.JATELINDO === providerName) return 'JATEL';
+  if (ProviderNameEnum.SBI === providerName) return 'SBI00';
+  if (ProviderNameEnum.NOBU === providerName) return 'NOBU0';
   return '00000';
 };
 
@@ -262,5 +264,7 @@ const providerNameConvert = (value: string): ProviderNameEnum => {
   if (value === 'MTNPY') return ProviderNameEnum.MOTIONPAY;
   if (value === 'TLNJR') return ProviderNameEnum.TELEANJAR;
   if (value === 'JATEL') return ProviderNameEnum.JATELINDO;
+  if (value === 'SBI00') return ProviderNameEnum.SBI;
+  if (value === 'NOBU0') return ProviderNameEnum.NOBU;
   return ProviderNameEnum.INTERNAL;
 };

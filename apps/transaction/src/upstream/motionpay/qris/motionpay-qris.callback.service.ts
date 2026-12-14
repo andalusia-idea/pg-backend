@@ -1,9 +1,9 @@
 import { MotionPayConfig } from '@app/configuration';
-import { ProviderNameEnum, isIpAllowed } from '@app/microservice';
-import { METADATA_KEY, UpstreamWebhookQrisDto } from '@app/upstream';
+import { isIpAllowed } from '@app/microservice';
+import { UpstreamWebhookQrisDto } from '@app/upstream';
 import { Injectable, Logger } from '@nestjs/common';
 import { MotionPayQrisCallbackDto } from '../dto';
-import { mapMotionPayStatus, parseMotionPayTimestamp } from '../helper';
+import { mapMotionPayQrisCallback } from './motionpay-qris.callback.mapper';
 
 /**
  * Either a normalised notification the business layer can act on, or a reason
@@ -26,10 +26,11 @@ export type MotionPayQrisTranslation =
  * `upstream/` stay a leaf: the business layer depends on the adapters, never
  * the other way round.
  *
- * Everything the notification claims is treated as a *trigger*, not as fact.
- * MotionPay publishes no callback signature, so the amount and status here are
- * carried forward only as corroboration - the settlement path re-reads the
- * authoritative state over an authenticated call before it moves any money.
+ * **The origin allowlist below is the only check this notification gets.**
+ * MotionPay publishes no callback signature, and since `503a602` the
+ * settlement path writes the status and `paidAt` carried here without
+ * re-reading them from the provider (`docs/batch/settlement-explained.md`,
+ * §10). So an empty allowlist means anyone can settle a purchase.
  */
 @Injectable()
 export class MotionPayQrisCallbackService {
@@ -41,7 +42,6 @@ export class MotionPayQrisCallbackService {
     payload: MotionPayQrisCallbackDto,
     sourceIp: string | null,
   ): MotionPayQrisTranslation {
-    const systemReference = payload.external_id; // TODO Check lagi nanti
     const providerReference = payload.transaction_id;
 
     if (!this.isAllowedOrigin(sourceIp)) {
@@ -53,37 +53,7 @@ export class MotionPayQrisCallbackService {
       return { accepted: false, reason: 'origin not allowed' };
     }
 
-    /**
-     * Null when nothing was paid, which is the normal case for an expiry.
-     *
-     * Defaulting to "now" here would stamp a payment time onto a transaction
-     * that was never paid - and `paidAt` is what settlement and reconciliation
-     * treat as the moment money arrived.
-     */
-    const paidAt = parseMotionPayTimestamp(payload.paid_date);
-
-    const status = mapMotionPayStatus({
-      status: payload.status,
-      description: payload.description,
-      expiredDate: payload.expired_date,
-      paidDate: payload.paid_date,
-    });
-
-    return {
-      accepted: true,
-      webhook: {
-        systemReference,
-        providerReference,
-        merchantReference: payload.external_id ?? null,
-        providerName: ProviderNameEnum.MOTIONPAY,
-        status,
-        paidAt,
-        metadata: { [METADATA_KEY.QRIS_CALLBACK]: payload },
-        // Kept separately and unaltered: the webhook log exists to hold what
-        // actually arrived, and a normalised copy is not evidence.
-        rawPayload: payload as unknown as Record<string, unknown>,
-      },
-    };
+    return { accepted: true, webhook: mapMotionPayQrisCallback(payload) };
   }
 
   /**

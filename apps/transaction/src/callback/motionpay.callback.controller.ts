@@ -123,9 +123,9 @@ export class MotionPayCallbackController {
    * Same protocol as the QRIS callback above, and the same two-step split. The
    * body is if anything less trustworthy: MotionPay's transfer callback carries
    * no signature *and* no amount, so it is a bare "transaction X is now Y" from
-   * an unauthenticated source about money that has already left. Nothing here
-   * is acted on until `checkTransferStatus` confirms it over an authenticated
-   * call.
+   * an unauthenticated source about money that has already left. Since
+   * `503a602` that status is written without an authenticated status read, so
+   * the translator's origin allowlist is the only check.
    */
   @Post('transfer')
   @HttpCode(HttpStatus.OK)
@@ -176,9 +176,9 @@ export class MotionPayCallbackController {
    * translator emits the same neutral shape, and which rail was used stays a
    * routing detail rather than a fork in the settlement logic.
    *
-   * Unauthenticated like the other two, and treated the same way - the body is
-   * a trigger, and nothing is written until an authenticated status read
-   * confirms it.
+   * Unauthenticated like the other two, and treated the same way: the origin
+   * allowlist is the only check, and the status in the body is written as it
+   * is (no status read since `503a602`).
    */
   @Post('biller')
   @HttpCode(HttpStatus.OK)

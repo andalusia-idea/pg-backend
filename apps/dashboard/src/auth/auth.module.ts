@@ -4,12 +4,15 @@ import { JwtModule } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
+import { CallerScopeService } from './scope/caller-scope.service';
 import { JwtStrategy } from './strategy/jwt.strategy';
 import { LocalStrategy } from './strategy/local.strategy';
 
 /**
  * Global because JwtAuthGuard / RolesGuard are registered app-wide and every
- * feature module relies on the principal this module puts on the request.
+ * feature module relies on the principal this module puts on the request -
+ * and, through `CallerScopeService`, on knowing which records that principal
+ * may see.
  */
 @Global()
 @Module({
@@ -24,7 +27,7 @@ import { LocalStrategy } from './strategy/local.strategy';
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, JwtStrategy, LocalStrategy],
-  exports: [AuthService],
+  providers: [AuthService, CallerScopeService, JwtStrategy, LocalStrategy],
+  exports: [AuthService, CallerScopeService],
 })
 export class AuthModule {}

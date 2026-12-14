@@ -29,27 +29,19 @@ import { DEFAULT_SYSTEM_REFERENCE_LENGTH } from '../transaction.helper';
 import { CreateTransferRequestDto } from './disbursement.dto';
 import Decimal from 'decimal.js';
 import {
-  BalanceBucketEnum,
-  BalanceDirectionEnum,
   BalanceHolderTypeEnum,
-  BalanceLeg,
   BalanceMovement,
-  BalanceReasonEnum,
+  BalanceMovementError,
   BalanceService,
   BalanceTx,
   BalanceSourceTypeEnum,
-  INTERNAL_HOLDER_ID,
+  buildPayoutCompleted,
+  buildPayoutFailed,
 } from '@app/balance';
+import { SbiService } from '../../upstream/sbi';
 
 /** Prisma's unique-constraint violation. */
 const UNIQUE_VIOLATION = 'P2002';
-
-/** Just enough of a `DisbursementFeeDetail` row to build the payout legs from. */
-type PayoutFeeDetail = {
-  type: FeeTypeEnum;
-  nominal: Decimal;
-  agentId: number | null;
-};
 
 /**
  * What a disbursement means, independent of which rail carries it.
@@ -76,9 +68,6 @@ export class DisbursementCommonService {
     private readonly profileClient: ProfileClient,
     private readonly feeCalculateClient: FeeCalculateConfigClient,
     private readonly balanceService: BalanceService,
-
-    private readonly motionPayTransferService: MotionPayTransferService,
-    private readonly motionPayBillerService: MotionPayBillerService,
   ) {}
 
   readonly userRole = UserRoleEnum.MERCHANT;
@@ -110,9 +99,11 @@ export class DisbursementCommonService {
   ): number {
     if (ProviderNameEnum.MOTIONPAY === providerName) {
       if (PaymentMethodNameEnum.TRANSFERBANK === paymentMethodName) {
-        return this.motionPayTransferService.systemReferenceMaxLength;
+        return MotionPayTransferService.systemReferenceMaxLength;
       }
-      return this.motionPayBillerService.systemReferenceMaxLength;
+      return MotionPayBillerService.systemReferenceMaxLength;
+    } else if (ProviderNameEnum.SBI === providerName) {
+      return SbiService.systemReferenceMaxLength;
     }
 
     return DEFAULT_SYSTEM_REFERENCE_LENGTH;
@@ -244,10 +235,16 @@ export class DisbursementCommonService {
   /**
    * Release the merchant's reservation the way the outcome demands.
    *
-   * The single entry point for a settled payout's balance effect - the webhook
-   * says what happened and this owns what that means, so leg shapes stay in one
-   * file. Runs on the caller's transaction, so it commits with the status
-   * update or not at all.
+   * The single entry point for a payout's balance effect: the caller says what
+   * happened and this owns what that means, so leg shapes stay in one file.
+   * Runs on the caller's transaction, so it commits with the status update or
+   * not at all.
+   *
+   * **Two callers, and both are needed.** `DisbursementWebhookService.settle`
+   * for an outcome the provider reported, and `markFailed` for a payout that
+   * died at create and never got as far as a callback. It had only the first
+   * for a while, which is how every failed-at-create payout came to leave its
+   * reservation stranded - see `markFailed`.
    */
   async postPayoutOutcome(
     tx: BalanceTx,
@@ -263,10 +260,27 @@ export class DisbursementCommonService {
       isPaid: boolean;
     },
   ): Promise<void> {
+    // The legs come from `@app/balance`'s payout builders, which the
+    // dashboard also uses when an admin resolves a stuck payout (B10), so the
+    // same outcome moves the same money whoever records it.
+    //
+    // `netNominal` is the row's, the exact figure `reserve()` credited to
+    // RESERVED; the merchant fee detail's `nominal` is a different number.
+    const holder = {
+      holderType: BalanceHolderTypeEnum.MERCHANT,
+      holderId: merchantId,
+    };
+
     if (!isPaid) {
       await this.balanceService.post(
         tx,
-        this.buildPayoutFailed(disbursementId, merchantId, netNominal),
+        buildPayoutFailed({
+          sourceType: BalanceSourceTypeEnum.DISBURSEMENT,
+          sourceId: disbursementId,
+          holder,
+          netNominal,
+          createdBy: SYSTEM_USER_ID,
+        }),
       );
       return;
     }
@@ -278,143 +292,31 @@ export class DisbursementCommonService {
       select: { type: true, nominal: true, agentId: true },
     });
 
-    await this.balanceService.post(
-      tx,
-      this.buildPayoutCompleted(
-        disbursementId,
-        merchantId,
+    let movement: BalanceMovement;
+    try {
+      movement = buildPayoutCompleted({
+        sourceType: BalanceSourceTypeEnum.DISBURSEMENT,
+        sourceId: disbursementId,
+        holder,
         netNominal,
         feeDetails,
-      ),
-    );
-  }
-
-  /**
-   * The payout worked: consume the merchant's reservation, and pay out the fees
-   * that were earned by it.
-   *
-   * ```
-   * MERCHANT | RESERVED  | DEBIT  | netNominal
-   * INTERNAL | AVAILABLE | CREDIT | internalFee
-   * AGENT    | AVAILABLE | CREDIT | agentFee      (one per agent)
-   * ```
-   *
-   * **`netNominal` comes from the row, not from the fee details.** It has to be
-   * the exact figure `reserve()` credited to RESERVED, or the debit leaves a
-   * residue stuck in that bucket forever - and the nightly check would not
-   * notice, because entries and snapshot would still agree. The merchant fee
-   * detail carries `nominal`, a *different* number on the same DTO, so reading
-   * it from there is the one mistake this signature exists to prevent.
-   *
-   * **The fees land in AVAILABLE, not PENDING.** PENDING models "waiting for an
-   * upstream to settle", and this money came out of the merchant's already
-   * settled balance - there is nothing to wait for. It would also strand there:
-   * the settlement batch claims purchases, never disbursements.
-   *
-   * **The provider fee gets no leg**, same as a pay-in: the upstream keeps it
-   * and it never reaches a balance we track. Net across the holders is
-   * therefore `-(nominal + providerFee)` - exactly the money that left.
-   */
-  private buildPayoutCompleted(
-    disbursementId: number,
-    merchantId: number,
-    netNominal: Decimal,
-    feeDetails: PayoutFeeDetail[],
-  ): BalanceMovement {
-    const legs: BalanceLeg[] = [
-      {
-        holderType: BalanceHolderTypeEnum.MERCHANT,
-        holderId: merchantId,
-        amount: netNominal,
-        bucket: BalanceBucketEnum.RESERVED,
-        direction: BalanceDirectionEnum.DEBIT,
-      },
-    ];
-
-    for (const feeDetail of feeDetails) {
-      if (FeeTypeEnum.INTERNAL === feeDetail.type) {
-        legs.push({
-          holderType: BalanceHolderTypeEnum.INTERNAL,
-          holderId: INTERNAL_HOLDER_ID,
-          amount: new Decimal(feeDetail.nominal),
-          bucket: BalanceBucketEnum.AVAILABLE,
-          direction: BalanceDirectionEnum.CREDIT,
+        createdBy: SYSTEM_USER_ID,
+      });
+    } catch (error) {
+      // An agent fee with no agent cannot be credited to anyone. Without the
+      // builder's check the id would reach Prisma as null and surface as a
+      // foreign-key error several frames away from the row that caused it.
+      if (error instanceof BalanceMovementError) {
+        this.logger.error({
+          msg: 'Agent fee detail has no agentId; cannot credit it',
+          disbursementId,
         });
+        throw TransactionException.internalError();
       }
-
-      if (FeeTypeEnum.AGENT === feeDetail.type) {
-        // An agent fee with no agent cannot be credited to anyone. Without this
-        // the id reaches Prisma as null and surfaces as a foreign-key error
-        // several frames away from the row that caused it.
-        if (feeDetail.agentId === null) {
-          this.logger.error({
-            msg: 'Agent fee detail has no agentId; cannot credit it',
-            disbursementId,
-            nominal: feeDetail.nominal.toFixed(2),
-          });
-          throw TransactionException.internalError();
-        }
-
-        legs.push({
-          holderType: BalanceHolderTypeEnum.AGENT,
-          holderId: feeDetail.agentId,
-          amount: new Decimal(feeDetail.nominal),
-          bucket: BalanceBucketEnum.AVAILABLE,
-          direction: BalanceDirectionEnum.CREDIT,
-        });
-      }
+      throw error;
     }
 
-    return {
-      reason: BalanceReasonEnum.PAYOUT_COMPLETED,
-      sourceType: BalanceSourceTypeEnum.DISBURSEMENT,
-      sourceId: disbursementId,
-      createdBy: SYSTEM_USER_ID,
-      legs,
-    };
-  }
-
-  /**
-   * The payout did not happen: give the reservation back, whole.
-   *
-   * ```
-   * MERCHANT | RESERVED  | DEBIT  | netNominal
-   * MERCHANT | AVAILABLE | CREDIT | netNominal
-   * ```
-   *
-   * No fee legs. The fee is earned by a payout that works, so there is nothing
-   * to credit and - because nothing was credited at reservation time - nothing
-   * to reverse either. `PAYOUT_FAILED` is a transfer reason, so `post()`
-   * asserts these two net to zero for the merchant.
-   */
-  private buildPayoutFailed(
-    disbursementId: number,
-    merchantId: number,
-    netNominal: Decimal,
-  ): BalanceMovement {
-    const legs: BalanceLeg[] = [
-      {
-        holderType: BalanceHolderTypeEnum.MERCHANT,
-        holderId: merchantId,
-        amount: netNominal,
-        bucket: BalanceBucketEnum.RESERVED,
-        direction: BalanceDirectionEnum.DEBIT,
-      },
-      {
-        holderType: BalanceHolderTypeEnum.MERCHANT,
-        holderId: merchantId,
-        amount: netNominal,
-        bucket: BalanceBucketEnum.AVAILABLE,
-        direction: BalanceDirectionEnum.CREDIT,
-      },
-    ];
-    return {
-      reason: BalanceReasonEnum.PAYOUT_FAILED,
-      sourceType: BalanceSourceTypeEnum.DISBURSEMENT,
-      sourceId: disbursementId,
-      createdBy: SYSTEM_USER_ID,
-      legs,
-    };
+    await this.balanceService.post(tx, movement);
   }
 
   /** One row per party. Agents are itemised rather than collapsed to a total. */
@@ -697,21 +599,91 @@ export class DisbursementCommonService {
     await this.markFailed(disbursementId, { [metadataKey]: detail });
   }
 
+  /**
+   * Write FAILED **and give the reservation back**, as one transaction.
+   *
+   * The release used to be missing entirely, and the money was simply gone:
+   * `reserveTransactionAndBalance` moves `netNominal` from AVAILABLE to
+   * RESERVED before the provider is called, and this method wrote the status and
+   * nothing else. `buildPayoutFailed` existed and was correct, but the only
+   * caller was `postPayoutOutcome`, and the only caller of *that* was the
+   * webhook - so a payout that died at create never reached it and left its
+   * whole gross amount stranded in RESERVED for ever. Measured at 76,777.00 on
+   * one payout during build-order Step 8; a merchant's spendable balance bleeds
+   * away one failed payout at a time, and nothing writes `BalanceAdjustment` to
+   * get it back.
+   *
+   * **The nightly check cannot see it**, which is why it survived: the two
+   * reservation entries and the snapshot agree perfectly. Nothing is
+   * inconsistent. The money is just in the wrong bucket with no way out.
+   *
+   * ## Why one transaction, and why the status is the gate
+   *
+   * Either both happen or neither does. Releasing without the status written
+   * would leave a PENDING payout the merchant can spend against twice; writing
+   * the status without the release is the bug above. A crash between two
+   * separate statements would produce one or the other.
+   *
+   * The transition out of PENDING is also what *authorises* the release:
+   * `updateMany` with `status: PENDING` in its `where` means only the call that
+   * actually moved the row may hand the money back, so two concurrent failures
+   * cannot release twice. `BalanceEntry`'s
+   * `(holderType, holderId, bucket, reason, sourceType, sourceId)` unique key is
+   * the backstop under that, and the webhook's own `TERMINAL_STATUSES` guard
+   * stops a late callback settling a row this already finished.
+   *
+   * ## Why it still does not throw
+   *
+   * The caller is on an error path and has a merchant-facing exception ready to
+   * raise; throwing from here would replace a precise 502 with a 500. A rolled
+   * back transaction leaves the row PENDING with its reservation held, which is
+   * the conservative state - recoverable by a status poll, unlike the FAILED
+   * row with stranded money this method exists to avoid.
+   */
   async markFailed(
     disbursementId: number,
     metadata: Record<string, unknown>,
   ): Promise<void> {
     try {
-      await this.prismaMaster.disbursementTransaction.update({
-        where: { id: disbursementId },
-        data: {
-          status: TransactionStatusEnum.FAILED,
-          metadata: metadata as Prisma.InputJsonValue,
-        },
+      await this.prismaMaster.$transaction(async (tx) => {
+        const moved = await tx.disbursementTransaction.updateMany({
+          where: { id: disbursementId, status: TransactionStatusEnum.PENDING },
+          data: {
+            status: TransactionStatusEnum.FAILED,
+            metadata: metadata as Prisma.InputJsonValue,
+          },
+        });
+
+        if (moved.count === 0) {
+          // Somebody else already took it out of PENDING - a callback that
+          // raced us, or a second failure on the same row. Whoever moved it
+          // owns the balance effect, so this must not add another one.
+          this.logger.warn({
+            msg: 'Payout was already out of PENDING; not marking it FAILED and not releasing anything',
+            disbursementId,
+          });
+          return;
+        }
+
+        // Read inside the transaction, and only the two figures the release
+        // needs. `netNominal` has to be the exact amount `reserve()` credited
+        // to RESERVED - recomputing it from the fee details would leave a
+        // residue in that bucket that the nightly check could not see either.
+        const row = await tx.disbursementTransaction.findUniqueOrThrow({
+          where: { id: disbursementId },
+          select: { merchantId: true, netNominal: true },
+        });
+
+        await this.postPayoutOutcome(tx, {
+          disbursementId,
+          merchantId: row.merchantId,
+          netNominal: row.netNominal,
+          isPaid: false,
+        });
       });
     } catch (error) {
       this.logger.error({
-        msg: 'Could not mark disbursement FAILED',
+        msg: 'Could not mark disbursement FAILED - it is still PENDING and its reservation is still held',
         disbursementId,
         error,
       });

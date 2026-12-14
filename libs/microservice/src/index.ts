@@ -10,3 +10,5 @@ export * from './merchant.enum';
 export * from './transaction.exception';
 export * from './transaction.enum';
 export * from './merchant-ip';
+export * from './merchant-webhook';
+export * from './purchase-fee';

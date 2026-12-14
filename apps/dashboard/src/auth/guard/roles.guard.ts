@@ -28,6 +28,13 @@ export class RolesGuard implements CanActivate {
     const authInfo = request.user as AuthInfoDto | undefined;
     if (!authInfo) throw ApiError.unauthorized();
 
+    // SUPER_ADMIN satisfies every @Roles(), including one added specifically to
+    // exclude it. The role lists in auth.constant.ts name SUPER_ADMIN where it
+    // is meant to be, but they are descriptive, not exhaustive - do not read
+    // the absence of SUPER_ADMIN from a @Roles() as a denial. Which rows a
+    // permitted role then sees is CallerScopeService's job, not this guard's.
+    if (authInfo.role === ROLE.SUPER_ADMIN) return true;
+
     if (!requiredRoles.includes(authInfo.role)) {
       throw ApiError.forbidden(
         `Role '${authInfo.role}' is not permitted to access this resource`,

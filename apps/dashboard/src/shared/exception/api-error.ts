@@ -23,6 +23,22 @@ export const ApiErrorCode = {
   INVALID_DECIMAL: 'INVALID_DECIMAL',
   INVALID_DATE: 'INVALID_DATE',
   DATE_RANGE_INVALID: 'DATE_RANGE_INVALID',
+  /** A transaction needs fee configuration an admin has not set up. */
+  FEE_NOT_CONFIGURED: 'FEE_NOT_CONFIGURED',
+  /** The holder's AVAILABLE balance does not cover the amount. */
+  INSUFFICIENT_BALANCE: 'INSUFFICIENT_BALANCE',
+  /** The feature exists in the contract but is not built yet. */
+  NOT_IMPLEMENTED: 'NOT_IMPLEMENTED',
+  /** The merchant has registered no webhook URL for this kind of notification. */
+  WEBHOOK_URL_NOT_SET: 'WEBHOOK_URL_NOT_SET',
+  /** The merchant's webhook endpoint refused the notification, or never answered. */
+  MERCHANT_WEBHOOK_FAILED: 'MERCHANT_WEBHOOK_FAILED',
+  /** Resend callback: no provider callback was ever logged for this transaction. */
+  NO_STORED_CALLBACK: 'NO_STORED_CALLBACK',
+  /** Resend callback: the stored callback can't be read as its provider's callback. */
+  CALLBACK_NOT_REPLAYABLE: 'CALLBACK_NOT_REPLAYABLE',
+  /** Resend callback: the provider's last word was not a final status. */
+  CALLBACK_NOT_FINAL: 'CALLBACK_NOT_FINAL',
   INTERNAL_ERROR: 'INTERNAL_ERROR',
 } as const;
 export type ApiErrorCode = (typeof ApiErrorCode)[keyof typeof ApiErrorCode];
@@ -117,6 +133,36 @@ export class ApiError {
       message,
       code: ApiErrorCode.BAD_REQUEST,
       fields: fields ?? null,
+    });
+  }
+
+  /**
+   * A 422 that is not a field-shape problem: the request is well formed, but
+   * the state it meets refuses it - fees not configured, balance too low.
+   * `fields`, when given, names the input the frontend should mark.
+   */
+  static unprocessable(
+    message: string,
+    code: ApiErrorCode,
+    fields?: Record<string, string>,
+  ): ResponseException {
+    return this.response({
+      statusCode: HttpStatus.UNPROCESSABLE_ENTITY,
+      message,
+      code,
+      fields: fields ?? null,
+    });
+  }
+
+  /**
+   * A 502: this request was fine, but a system we had to call on its behalf
+   * refused it or never answered, such as a merchant's webhook endpoint.
+   */
+  static badGateway(message: string, code: ApiErrorCode): ResponseException {
+    return this.response({
+      statusCode: HttpStatus.BAD_GATEWAY,
+      message,
+      code,
     });
   }
 

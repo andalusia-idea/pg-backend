@@ -1,36 +1,31 @@
 import {
-  isEWalletPaymentMethod,
+  buildPayoutWebhookBody,
+  MERCHANT_WEBHOOK_TIMEOUT_MS,
   MerchantSignatureAuthClient,
-  PaymentMethodNameEnum,
-  ProviderNameEnum,
   TransactionStatusEnum,
   TransactionTypeEnum,
 } from '@app/microservice';
 import { PRISMA_MASTER_PROVIDER_KEY } from '@app/prisma';
-import {
-  UpstreamTransferStatusResponseDto,
-  UpstreamWebhookTransferDto,
-} from '@app/upstream';
+import { UpstreamWebhookTransferDto } from '@app/upstream';
 import { HttpService } from '@nestjs/axios';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@transaction/prisma';
 import Decimal from 'decimal.js';
 import { firstValueFrom, timeout } from 'rxjs';
-import {
-  MotionPayBillerService,
-  MotionPayTransferService,
-} from '../../upstream/motionpay';
 import { WebhookPayoutDto } from './disbursement.dto';
 import { DisbursementCommonService } from './disbursement-common.service';
 
 /**
  * What the caller should answer the provider with. Mirrors the pay-in flow:
  * `retry` only for a failure a later attempt could plausibly get past.
+ *
+ * Nothing here answers `retry: true` since `503a602` removed the provider
+ * re-read, the one step whose failure asked for a retry. A failure now throws,
+ * and the controller answers 500 for it all the same.
  */
 export type WebhookOutcome = { retry: boolean; reason: string };
 
 const done = (reason: string): WebhookOutcome => ({ retry: false, reason });
-const askRetry = (reason: string): WebhookOutcome => ({ retry: true, reason });
 
 /** Statuses a transaction can never move out of. */
 const TERMINAL_STATUSES: readonly TransactionStatusEnum[] = [
@@ -39,9 +34,6 @@ const TERMINAL_STATUSES: readonly TransactionStatusEnum[] = [
   TransactionStatusEnum.EXPIRED,
   TransactionStatusEnum.CANCELLED,
 ];
-
-/** A merchant's endpoint gets this long before we give up on this attempt. */
-const MERCHANT_WEBHOOK_TIMEOUT_MS = 10_000;
 
 @Injectable()
 export class DisbursementWebhookService {
@@ -57,8 +49,6 @@ export class DisbursementWebhookService {
 
     private readonly httpService: HttpService,
     private readonly merchantSignatureClient: MerchantSignatureAuthClient,
-    private readonly motionPayTransferService: MotionPayTransferService,
-    private readonly motionPayBillerService: MotionPayBillerService,
   ) {}
 
   private readonly transactionType = TransactionTypeEnum.DISBURSEMENT;
@@ -66,16 +56,16 @@ export class DisbursementWebhookService {
   /**
    * Settle a payout from a provider notification.
    *
-   * Identical in shape to the pay-in settlement, and identical in principle:
-   * the notification is a **trigger**, never a source of truth. Here the case
-   * is stronger still - MotionPay's transfer callback carries no signature and
-   * no amount, so there is nothing in the body to corroborate against. The
-   * authoritative status is re-read over an authenticated call before anything
-   * is written.
+   * Identical in shape to the pay-in settlement. **The status in the
+   * notification is written as it is:** until `503a602` this re-read it from
+   * the provider over an authenticated call first, and nothing does now.
+   * MotionPay's transfer callback carries no signature and no amount, so the
+   * origin allowlist in the provider's callback translator is the only check
+   * before money moves (`docs/batch/settlement-explained.md`, §10).
    *
    * The one structural difference from pay-in: the lookup is by **our**
-   * `systemReference`, because that is what the transfer status endpoint is
-   * keyed by and what their callback echoes back - the opposite of QRIS.
+   * `systemReference`, because that is what their callback echoes back - the
+   * opposite of QRIS.
    */
   async handle(payload: UpstreamWebhookTransferDto): Promise<WebhookOutcome> {
     const disbursement = await this.findDisbursement(payload.systemReference);
@@ -91,41 +81,51 @@ export class DisbursementWebhookService {
     }
 
     if (TERMINAL_STATUSES.includes(disbursement.status)) {
-      this.logger.debug({
-        msg: 'Transfer callback for an already-settled transaction, ignoring',
-        disbursementId: disbursement.id,
-        status: disbursement.status,
-      });
+      this.logAlreadyFinal(disbursement, payload);
       return done('already terminal');
     }
 
-    const confirmed = await this.confirmWithProvider({
-      disbursementId: disbursement.id,
-      providerName: disbursement.providerName as ProviderNameEnum,
-      paymentMethodName:
-        disbursement.paymentMethodName as PaymentMethodNameEnum,
-      systemReference: payload.systemReference,
-      providerReference: disbursement.providerReference,
-    });
+    const outcome = await this.settle(disbursement, payload);
 
-    if (!confirmed) return askRetry('status confirmation failed');
+    if (outcome === 'already-final') return done('already terminal');
+    return done(
+      outcome === 'settled'
+        ? `settled as ${payload.status}`
+        : `recorded as ${payload.status}, not terminal`,
+    );
+  }
 
-    if (confirmed.status === TransactionStatusEnum.PENDING) {
-      // Still in flight. For a payout this is the common case rather than an
-      // anomaly - transfers settle asynchronously and a callback can arrive
-      // ahead of the provider's own state.
+  /**
+   * A callback for a payout that is already final is ignored. When it names a
+   * different final status, say so loudly: since B10 an admin can resolve a
+   * stuck payout from the dashboard, and a provider later reporting the
+   * opposite outcome means that decision, and the money it moved, needs a
+   * second look. The callback itself is in `WebhookLog` either way.
+   */
+  private logAlreadyFinal(
+    disbursement: DisbursementRow,
+    payload: UpstreamWebhookTransferDto,
+  ): void {
+    const contradicts =
+      TERMINAL_STATUSES.includes(payload.status) &&
+      payload.status !== disbursement.status;
+
+    if (contradicts) {
       this.logger.warn({
-        msg: 'Transfer callback fired but the provider still reports PENDING',
+        msg: 'Transfer callback contradicts the final status already recorded; ignoring it',
         disbursementId: disbursement.id,
-        systemReference: payload.systemReference,
+        recordedStatus: disbursement.status,
         callbackStatus: payload.status,
+        providerReference: payload.providerReference,
       });
-      return done('provider still pending');
+      return;
     }
 
-    await this.settle(disbursement, confirmed, payload);
-
-    return done(`settled as ${confirmed.status}`);
+    this.logger.debug({
+      msg: 'Transfer callback for an already-settled transaction, ignoring',
+      disbursementId: disbursement.id,
+      status: disbursement.status,
+    });
   }
 
   /**
@@ -134,56 +134,120 @@ export class DisbursementWebhookService {
    * Every terminal status is written, not only SUCCESS - a rejected payout that
    * stayed PENDING would never release the merchant's funds or show up as
    * needing attention.
+   *
+   * **A non-terminal callback writes the status and nothing else.** That
+   * sentence above used to be the intent and not the behaviour: `isPaid` was
+   * `status === SUCCESS`, so anything else - `PENDING` included - took the
+   * failed branch and handed the reservation back. Found on 20 Nov 2026 by the
+   * payout cron, four minutes after it was first switched on.
+   *
+   * It was safe while MotionPay was the only payout provider, because every
+   * status its callback could carry was terminal. Jatelindo breaks that on
+   * purpose: `A01`, `E99` and `E18` are the codes its spec marks
+   * `Need Check = Y`, and `jatelindoMapperResponseCode` maps them to `PENDING`
+   * precisely because the provider is saying *it cannot confirm the outcome*.
+   *
+   * Releasing on those is the worst available answer. The transfer may still
+   * complete, so the merchant gets their money back as spendable `AVAILABLE`
+   * while the beneficiary is paid - the loss the response-code table exists to
+   * prevent. It also leaves the row `PENDING`, so a later terminal callback
+   * passes the guard above and posts `PAYOUT_COMPLETED`, debiting a `RESERVED`
+   * bucket that no longer holds the money; nothing in `applyToSnapshot` or on
+   * `BalanceSnapshot` stops that going negative.
+   *
+   * So the reservation stays held until something terminal arrives. Held funds
+   * are recoverable - `2427cc7` is the matching lesson from the other
+   * direction, where a terminal row left its reservation stranded.
+   *
+   * **The write is conditional on PENDING**, as `markFailed`'s is. The guard
+   * in `handle` reads the status first, but something can finish the payout
+   * between that read and this write: a second callback, or, since B10, an
+   * admin resolving it from the dashboard. Whoever moved it out of PENDING
+   * owns its balance effect, so this then posts nothing and notifies nobody.
+   *
+   * @returns `settled` when this callback finished the payout, `not-terminal`
+   *   when it only recorded a PENDING status, `already-final` when something
+   *   else finished it first.
    */
   private async settle(
     disbursement: DisbursementRow,
-    confirmed: UpstreamTransferStatusResponseDto,
+    // confirmed: UpstreamTransferStatusResponseDto,
     payload: UpstreamWebhookTransferDto,
-  ): Promise<void> {
-    const isPaid = confirmed.status === TransactionStatusEnum.SUCCESS;
+  ): Promise<'settled' | 'not-terminal' | 'already-final'> {
+    const isTerminal = TERMINAL_STATUSES.includes(payload.status);
+    const isPaid = payload.status === TransactionStatusEnum.SUCCESS;
 
     // The provider's callback has no timestamp of its own, so the moment we
     // confirmed settlement is the best record we have of when it happened.
     const paidAt = isPaid ? new Date() : null;
 
-    await this.prismaMaster.$transaction(async (tx) => {
-      await tx.disbursementTransaction.update({
-        where: { id: disbursement.id },
+    const moved = await this.prismaMaster.$transaction(async (tx) => {
+      const { count } = await tx.disbursementTransaction.updateMany({
+        where: { id: disbursement.id, status: TransactionStatusEnum.PENDING },
         data: {
-          status: confirmed.status,
+          status: payload.status,
           paidAt,
-          providerReference:
-            payload.providerReference ?? confirmed.providerReference,
+          providerReference: payload.providerReference,
           metadata: this.mergeMetadata(disbursement.metadata, {
             ...payload.metadata,
-            ...confirmed.metadata,
+            // ...confirmed.metadata,
           }),
         },
       });
+      if (count === 0) return false;
+
+      // The one branch that must not be taken on a non-terminal status: this
+      // is what releases or consumes the reservation.
+      if (!isTerminal) return true;
+
       await this.common.postPayoutOutcome(tx, {
         disbursementId: disbursement.id,
         merchantId: disbursement.merchantId,
         netNominal: disbursement.netNominal,
         isPaid,
       });
+      return true;
     });
+
+    if (!moved) {
+      this.logger.warn({
+        msg: 'Payout left PENDING after this callback read it; not settling it again',
+        disbursementId: disbursement.id,
+        callbackStatus: payload.status,
+        providerReference: payload.providerReference,
+      });
+      return 'already-final';
+    }
+
+    if (!isTerminal) {
+      // Warn rather than log: the provider has told us it does not know what
+      // happened to real money, and the payout now needs either a later
+      // callback or a person.
+      this.logger.warn({
+        msg: 'Payout callback is not terminal; reservation stays held',
+        disbursementId: disbursement.id,
+        merchantId: disbursement.merchantId,
+        status: payload.status,
+        providerReference: payload.providerReference,
+      });
+
+      return 'not-terminal';
+    }
 
     this.logger.log({
       msg: 'Payout settled from callback',
       disbursementId: disbursement.id,
-      status: confirmed.status,
+      status: payload.status,
     });
 
-    // From the row, not recomputed. It is the figure the merchant was actually
-    // charged - fees are priced and reserved at create time now, so a second
-    // call to the fee service here could return a different number under a
-    // changed config and report the merchant something that never happened.
     await this.notifyMerchant(
       disbursement,
-      confirmed,
       disbursement.netNominal,
       paidAt,
+      payload.status,
     );
+
+    return 'settled';
   }
 
   /**
@@ -196,9 +260,9 @@ export class DisbursementWebhookService {
    */
   private async notifyMerchant(
     disbursement: DisbursementRow,
-    confirmed: UpstreamTransferStatusResponseDto,
     netNominal: Decimal,
     paidAt: Date | null,
+    status: TransactionStatusEnum,
   ): Promise<void> {
     try {
       const { payoutUrl } =
@@ -207,23 +271,19 @@ export class DisbursementWebhookService {
         });
       if (!payoutUrl) return;
 
-      const body: WebhookPayoutDto = {
-        transactionId: disbursement.systemReference,
+      // Built by the shared builder, which the dashboard's notify-merchant
+      // also uses, so a re-sent notification is the same body as this one.
+      const body: WebhookPayoutDto = buildPayoutWebhookBody({
+        systemReference: disbursement.systemReference,
         merchantReference: disbursement.merchantReference,
-        amount: { value: disbursement.nominal.toFixed(2), currency: 'IDR' },
-        netAmount: { value: netNominal.toFixed(2), currency: 'IDR' },
-        fee: {
-          value: disbursement.nominal.minus(netNominal).abs().toFixed(2),
-          currency: 'IDR',
-        },
-        status: confirmed.status,
-        beneficiary: {
-          bankCode: disbursement.bankCode,
-          accountNumber: disbursement.accountNumber,
-          accountHolderName: disbursement.accountHolderName,
-        },
-        paidAt: paidAt ? paidAt.toISOString() : null,
-      };
+        nominal: disbursement.nominal,
+        netNominal,
+        status,
+        bankCode: disbursement.bankCode,
+        accountNumber: disbursement.accountNumber,
+        accountHolderName: disbursement.accountHolderName,
+        paidAt,
+      });
 
       await firstValueFrom(
         this.httpService
@@ -245,65 +305,6 @@ export class DisbursementWebhookService {
         merchantId: disbursement.merchantId,
         error,
       });
-    }
-  }
-
-  /**
-   * Re-read the authoritative status from the provider.
-   *
-   * Returns null when we could not get an answer, which the caller turns into a
-   * retry - never into an assumption. For a payout that restraint matters more
-   * than anywhere else in the system: acting on an unverified "success" would
-   * release a merchant's funds against money that may never have moved.
-   */
-  private async confirmWithProvider({
-    disbursementId,
-    providerName,
-    paymentMethodName,
-    systemReference,
-    providerReference,
-  }: {
-    disbursementId: number;
-    providerName: ProviderNameEnum;
-    paymentMethodName: PaymentMethodNameEnum;
-    systemReference: string;
-    providerReference: string | null;
-  }): Promise<UpstreamTransferStatusResponseDto | null> {
-    // The payment method decides which rail carried this payout, and therefore
-    // which status endpoint knows about it. A wallet top-up sent over the
-    // biller rails is invisible to the transfer status endpoint and vice versa.
-    const isEWallet = isEWalletPaymentMethod(paymentMethodName);
-
-    try {
-      switch (providerName) {
-        case ProviderNameEnum.MOTIONPAY:
-          // `return await`, not `return`: without the await the promise rejects
-          // after this try block has exited and the catch never runs.
-          return await (isEWallet
-            ? this.motionPayBillerService.checkStatus({
-                systemReference,
-                providerReference,
-              })
-            : this.motionPayTransferService.checkTransferStatus({
-                systemReference,
-                providerReference,
-              }));
-        default:
-          this.logger.error({
-            msg: 'No transfer status client for this provider',
-            providerName,
-            disbursementId,
-          });
-          return null;
-      }
-    } catch (error) {
-      this.logger.error({
-        msg: 'Could not confirm transfer status with the provider',
-        systemReference,
-        disbursementId,
-        error,
-      });
-      return null;
     }
   }
 

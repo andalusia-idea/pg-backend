@@ -34,13 +34,18 @@ async function bootstrap() {
   );
 
   const appConfig = app.get(AppConfig);
-  app.useLogger(app.get(Logger));
+  const logger = app.get(Logger);
+  app.useLogger(logger);
 
   const options = new DocumentBuilder()
     .setTitle(`${appConfig.APP_NAME} Service`)
     .setDescription(`${appConfig.APP_NAME} Service API Description`)
     .setVersion(appConfig.VERSION)
     .addServer(`http://localhost:${appConfig.PORT}`, 'Local')
+    .addServer(
+      `https://loverlike-underogatively-elane.ngrok-free.dev/`,
+      'ngrok',
+    )
     .addServer(`http://103.94.238.214:3004`, 'Production') // Adjust with Server Proxy
     .addServer(`https://api.manapay.id/settlement`, 'Production DNS') // Adjust with Server Proxy
     .addBearerAuth()
@@ -57,6 +62,9 @@ async function bootstrap() {
   await app.listen(
     appConfig.PORT,
     appConfig.IS_PRODUCTION ? '0.0.0.0' : 'localhost',
+  );
+  logger.log(
+    `${appConfig.APP_NAME} [${appConfig.NODE_ENV}] listening on port ${appConfig.PORT}`,
   );
   console.log(
     `${appConfig.APP_NAME} [${appConfig.NODE_ENV}] listening on port ${appConfig.PORT}`,

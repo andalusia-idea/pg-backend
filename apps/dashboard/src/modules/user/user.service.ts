@@ -2,7 +2,6 @@ import { PRISMA_MASTER_PROVIDER_KEY } from '@app/prisma';
 import { PrismaClient } from '@dashboard/prisma';
 import { Inject, Injectable } from '@nestjs/common';
 import { AuthHelper } from '../../auth/auth.helper';
-import { AuthInfoDto } from '../../auth/dto/auth-info.dto';
 import { CreateAgentDto } from './dto/create-agent.dto';
 import { CreateMerchantDto } from './dto/create-merchant.dto';
 import {
@@ -11,6 +10,7 @@ import {
   SettlementModeEnum,
 } from '@app/microservice';
 import { generateClientId } from '@app/signature';
+import { DateHelper } from '../../shared/helper';
 
 @Injectable()
 export class UserService {
@@ -28,11 +28,14 @@ export class UserService {
    * after the auth transaction committed, so a config failure left an orphaned
    * user with no merchant config. The dashboard spans both schemas, so the whole
    * thing is one atomic unit.
+   *
+   * No `AgentShareholder` row is created. That row used to go to the registering
+   * agent at 0%, back when agents registered merchants; since D29 part 3 only
+   * SUPER_ADMIN and ADMIN can (`MERCHANT_REGISTRAR_ROLES`), and an admin has no
+   * agent row to give it to. Shareholders are added afterwards by an admin, on
+   * the merchant's shareholder tab.
    */
-  async registerMerchant(
-    authInfo: AuthInfoDto,
-    dto: CreateMerchantDto,
-  ): Promise<void> {
+  async registerMerchant(dto: CreateMerchantDto): Promise<void> {
     const hashedPassword = await AuthHelper.hashPassword(dto.password);
 
     await this.prismaMaster.$transaction(async (tx) => {
@@ -94,28 +97,15 @@ export class UserService {
           merchantId: user.id,
           paymentMethodName: '*',
           mode: SettlementModeEnum.FOLLOW_UPSTREAM,
-          effectiveFrom: new Date(),
+          // Whole seconds rather than `new Date()`. `effectiveFrom` is part of
+          // this table's unique key and the API serves dates at second
+          // precision, so a row written with milliseconds can never be
+          // restated by a client - an admin correcting these terms would
+          // supersede them instead, leaving a stub with a sub-second lifetime.
+          // See DateHelper.nowAtApiPrecision for the measurement.
+          effectiveFrom: DateHelper.nowAtApiPrecision(),
         },
       });
-
-      // Merchants are onboarded by their agent (the internal team signs in as
-      // an "AgentInternal" agent to do it), so this normally holds and the
-      // shareholder row is always created. The check stays because @Roles() is
-      // not enforced yet - without it, a non-agent caller would hit a foreign
-      // key violation on agentId instead of simply not getting a shareholder.
-      const registrarIsAgent = await tx.agent.findUnique({
-        where: { id: authInfo.userId },
-        select: { id: true },
-      });
-      if (registrarIsAgent) {
-        await tx.agentShareholder.create({
-          data: {
-            agentId: authInfo.userId,
-            merchantId: user.id,
-            percentagePerAgent: 0,
-          },
-        });
-      }
     });
   }
 

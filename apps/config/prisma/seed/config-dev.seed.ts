@@ -52,13 +52,10 @@ const DEV_BASE_FEES = [
     feeProviderFixed: '0',
     feeProviderPercentage: '0.8',
   },
-  {
-    providerName: ProviderNameEnum.MOTIONPAY,
-    paymentMethodName: PaymentMethodNameEnum.QRIS,
-    transactionType: TransactionTypeEnum.TOPUP,
-    feeProviderFixed: '0',
-    feeProviderPercentage: '0.8',
-  },
+  // No MOTIONPAY + QRIS + TOPUP row: QRIS carries PURCHASE only (migration
+  // 20261105200000), so such a row would never match a transaction, and the
+  // dashboard's base-fee POST refuses it. Top-ups use INTERNAL's TRANSFERBANK
+  // row below.
   {
     providerName: ProviderNameEnum.MOTIONPAY,
     paymentMethodName: PaymentMethodNameEnum.TRANSFERBANK,
@@ -184,8 +181,8 @@ export async function configDevSeed(prisma: PrismaClient): Promise<boolean> {
   // key - the same thing registerMerchant does at runtime.
   //
   // Agent Internal is deliberately absent here: its config.Agent row is engine
-  // data, created by configEngineSeed. This tier only borrows its id for the
-  // shareholder splits below.
+  // data, written by 20261105170000_named_principals. This tier only borrows
+  // its id for the shareholder splits below.
   await prisma.$transaction(
     agentIds.map((id) =>
       prisma.agent.upsert({

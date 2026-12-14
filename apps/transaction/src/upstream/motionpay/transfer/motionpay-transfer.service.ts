@@ -72,7 +72,8 @@ export class MotionPayTransferService {
    * against a documented 16, so this number deserves the same probe before it
    * is trusted.
    */
-  readonly systemReferenceMaxLength = MOTIONPAY_TRANSFER_EXTERNAL_ID_MAX_LENGTH;
+  static readonly systemReferenceMaxLength =
+    MOTIONPAY_TRANSFER_EXTERNAL_ID_MAX_LENGTH;
 
   /**
    * Send a bank payout: inquiry, then transfer, as one operation.
@@ -160,6 +161,7 @@ export class MotionPayTransferService {
     }
 
     return {
+      systemReference: params.systemReference,
       providerReference: payment.data?.transaction_id ?? '',
       // Only a callback or a status read produces one; inventing a value here
       // would be a lie on the row.

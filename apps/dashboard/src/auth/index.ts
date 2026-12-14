@@ -5,4 +5,5 @@ export * from './auth.service';
 export * from './decorator';
 export * from './dto';
 export * from './guard';
+export * from './scope';
 export * from './strategy';

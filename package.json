@@ -6,13 +6,11 @@
   "private": true,
   "license": "UNLICENSED",
   "scripts": {
-    "kill-port": "node scripts/kill-port.js",
-    "start:dev:all": "node scripts/start-dev-all.js",
-    "start:dashboard": "nest start dashboard --watch",
-    "start:auth": "nest start auth --watch",
-    "start:config": "nest start config --watch",
-    "start:transaction": "nest start transaction --watch",
-    "start:settlement": "nest start settlement --watch",
+    "start:dashboard": "dotenv -v NODE_ENV=development -- nest start dashboard --watch",
+    "start:auth": "dotenv -v NODE_ENV=development -- nest start auth --watch",
+    "start:config": "dotenv -v NODE_ENV=development -- nest start config --watch",
+    "start:transaction": "dotenv -v NODE_ENV=development -- nest start transaction --watch",
+    "start:settlement": "dotenv -v NODE_ENV=development -- nest start settlement --watch",
     "build:dashboard": "nest build dashboard",
     "build:auth": "nest build auth",
     "build:config": "nest build config",
@@ -52,7 +50,8 @@
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
-    "test:e2e": "jest --config ./apps/pg/test/jest-e2e.json"
+    "test:e2e": "jest --config ./apps/pg/test/jest-e2e.json",
+    "test:inject": "node scripts/test-inject-all.js"
   },
   "dependencies": {
     "@fastify/static": "^9.3.0",
@@ -133,6 +132,13 @@
     ],
     "rootDir": ".",
     "testRegex": ".*\\.spec\\.ts$",
+    "testPathIgnorePatterns": [
+      "/node_modules/",
+      "/apps/uat-local/test/inject/"
+    ],
+    "modulePaths": [
+      "<rootDir>"
+    ],
     "transform": {
       "^.+\\.(t|j)s$": "ts-jest"
     },

@@ -1,3 +1,29 @@
+import type { Prisma } from '@dashboard/prisma';
+
+/**
+ * The constructor-parameter type for a DTO built straight from a Prisma row.
+ *
+ * `Derived` names fields the constructor computes rather than reads. `Raw`
+ * names the fields Prisma hands over as a `Decimal` or a `Date` while the DTO
+ * declares them `string`, because a string is what crosses the API boundary -
+ * money, percentages and timestamps. `@ToMoneyString()`,
+ * `@ToPercentageString()` and `@ToJakartaISO()` already accept the raw value
+ * and convert it on serialization.
+ *
+ * Naming them here is what stops a caller pre-stringifying, which is the step
+ * that loses precision: `.toFixed(2)` on a `Decimal(8, 4)` percentage rounds
+ * 0.7250 to 0.73 before the transform ever runs. It also retires the `as never`
+ * casts that used to bridge the mismatch, each of which switched off checking
+ * for every other field at the same time.
+ */
+export type PrismaRowOf<
+  T,
+  Derived extends keyof T = never,
+  Raw extends keyof T = never,
+> = Omit<T, Derived | Raw> & {
+  [Field in Raw]: T[Field] | Prisma.Decimal | Date;
+};
+
 export class DtoHelper {
   /**
    * Copies only the keys declared on the DTO, so a raw Prisma row can be handed

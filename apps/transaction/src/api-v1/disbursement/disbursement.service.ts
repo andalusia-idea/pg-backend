@@ -12,7 +12,6 @@ import {
   UpstreamTransferStep,
 } from '@app/upstream';
 import { Injectable, Logger } from '@nestjs/common';
-import { JatelindoTransferService } from '../../upstream/jatelindo';
 import {
   MotionPayBillerService,
   MotionPayTransferService,
@@ -23,6 +22,8 @@ import {
   CreateTransferDataDto,
   CreateTransferRequestDto,
 } from './disbursement.dto';
+import { JatelindoTransferService } from '../../upstream/jatelindo';
+import { SbiService } from '../../upstream/sbi';
 
 /**
  * Payouts, over whichever rail the merchant's routing resolves to.
@@ -49,6 +50,7 @@ export class DisbursementService {
     private readonly motionPayTransferService: MotionPayTransferService,
     private readonly motionPayBillerService: MotionPayBillerService,
     private readonly jatelindoTransferService: JatelindoTransferService,
+    private readonly sbiService: SbiService,
   ) {}
 
   /**
@@ -154,6 +156,10 @@ export class DisbursementService {
         : this.motionPayBillerService.createTransfer(request);
     }
 
+    if (ProviderNameEnum.SBI === providerName) {
+      return this.sbiService.createTransfer(request);
+    }
+
     this.logger.error({
       msg: 'No payout client for routed provider',
       providerName,
@@ -171,6 +177,13 @@ export class DisbursementService {
    * would tell the merchant their payout did not happen while the recipient is
    * holding it - and a merchant who believes that retries, paying twice. Those
    * rows stay PENDING for the status poll to resolve.
+   *
+   * **That is also the line the reservation follows.** `markFailedFrom` gives
+   * the merchant their money back, because a verified failure means it never
+   * left; the `outcomeUnknown` path deliberately does not, because money that
+   * may be in flight must stay held. So the one decision below settles both the
+   * status and the balance, which is why it has to be made here rather than in
+   * either of the two places that act on it.
    *
    * When the inquiry had already succeeded, its beneficiary is recorded first.
    * Without that, a payout that failed at the payment leg keeps the merchant's

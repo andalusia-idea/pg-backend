@@ -1,5 +1,7 @@
-import { ConfigurationModule } from '@app/configuration';
-import { HealthModule } from '@app/health';
+// The shared ledger writer, under another name: this app's own BalanceModule
+// (modules/balance) is the read side and keeps that name.
+import { BalanceModule as BalanceLedgerModule } from '@app/balance';
+import { ConfigurationModule, envFilePath } from '@app/configuration';
 import { LoggerModule } from '@app/logger';
 import { PrismaModule } from '@app/prisma';
 import { RedisModule } from '@app/redis';
@@ -41,9 +43,13 @@ import { ResponseInterceptor } from '../shared/interceptor';
 import { CustomValidationPipe } from '../shared/pipe';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
+import { TerminusModule } from '@nestjs/terminus';
+import { HealthController } from './health.controller';
+import { RolesGuard } from '../auth';
+import { SuperAdminModule } from '../super-admin';
 
 @Module({
-  controllers: [AppController],
+  controllers: [AppController, HealthController],
   providers: [
     AppService,
 
@@ -72,21 +78,33 @@ import { AppService } from './app.service';
 
     { provide: APP_GUARD, useClass: JwtAuthGuard },
 
-    // RolesGuard is deliberately NOT registered: @Roles() is metadata-only for
-    // now, marking intended access while the role model is settled internally.
-    // Authentication (JwtAuthGuard) is the only thing enforced today.
-    // Re-enabling is this one line:
-    //   { provide: APP_GUARD, useClass: RolesGuard },
+    // RolesGuard runs after JwtAuthGuard, which is what populates request.user
+    // for it to read - global guards execute in registration order, so these
+    // two must stay in this order.
+    //
+    // @Roles() is enforced from here on. An endpoint with no @Roles() is still
+    // open to any authenticated caller, so this is coverage for the three
+    // decorated sites rather than a default-deny: adding a decorator is what
+    // restricts an endpoint, not registering this guard.
+    { provide: APP_GUARD, useClass: RolesGuard },
   ],
   imports: [
     ConfigurationModule.forRoot({
-      envFilePath: ['apps/dashboard/.env.local', 'apps/dashboard/.env'],
+      envFilePath: envFilePath('dashboard'),
     }),
     // Carries authInfo per request so the Prisma audit extension can stamp
     // createdBy / updatedBy without threading it through every service call.
     ClsModule.forRoot({ global: true, middleware: { mount: true } }),
     LoggerModule,
-    HealthModule,
+    // Not @app/health: its HealthController also pings tcp-auth, tcp-config
+    // and tcp-transaction, which this app holds no client to and has no
+    // CLIENT_* key for - so every request threw out of TCPConfig's getOrThrow.
+    // The local HealthController pings Redis and the two pools, and nothing
+    // else this process does not itself need.
+    //
+    // TerminusModule arrived with @app/health; the local controller injects the
+    // same indicators, so it has to be imported here instead.
+    TerminusModule,
     RedisModule,
     PrismaModule.forRoot({
       prismaClient: PrismaClient,
@@ -94,6 +112,10 @@ import { AppService } from './app.service';
       applyMasterExtensions: (client) => client.$extends(auditTrailExtension),
     }),
     AuthModule,
+    SuperAdminModule,
+    // BalanceService from @app/balance, the only writer of BalanceEntry and
+    // BalanceSnapshot. Global, so the top-up and withdrawal services inject it.
+    BalanceLedgerModule,
 
     // Feature modules, ported in the order listed in docs/dashboard-migration.md
     UserModule,

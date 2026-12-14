@@ -1,10 +1,6 @@
 import {
+  calculatePurchaseFee,
   FilterPurchaseFeeDto,
-  AgentFeeEachDto,
-  AgentFeeDto,
-  ProviderFeeDto,
-  InternalFeeDto,
-  MerchantFeeDto,
   FeeCalculationResultDto,
   ProviderNameEnum,
   PaymentMethodNameEnum,
@@ -36,126 +32,37 @@ export class PurchaseFeeService {
 
   private readonly transactionType = TransactionTypeEnum.PURCHASE;
 
+  /**
+   * The fee split for one purchase, from this merchant's configuration.
+   *
+   * The arithmetic is `calculatePurchaseFee` in `@app/microservice`, which the
+   * dashboard also uses when an admin re-applies a stored callback (B9), so a
+   * purchase gets the same figures whichever path settles it. This service
+   * only looks the configuration up, through the Redis cache.
+   *
+   * Agents are read only when the merchant fee has an agent cut, as before.
+   */
   async calculate(dto: FilterPurchaseFeeDto): Promise<FeeCalculationResultDto> {
-    const {
-      merchantId,
-      nominal: nominalString,
-      providerName,
-      paymentMethodName,
-    } = dto;
+    const { merchantId, nominal, providerName, paymentMethodName } = dto;
 
-    const nominal = new Decimal(nominalString);
-
-    /**
-     * Find Base Fee
-     */
     const baseFee = await this.findBaseFee(providerName, paymentMethodName);
-
-    /**
-     * Provider Fee Calculate
-     */
-    const feeProviderTotal = new Decimal(0)
-      .plus(baseFee.feeProviderFixed)
-      .plus(nominal.times(baseFee.feeProviderPercentage.dividedBy(100)));
-    console.log({ feeProviderTotal });
-
-    /**
-     * Find Merchant Fee
-     */
     const merchantFee = await this.findMerchantFee(merchantId, baseFee.id);
 
-    /**
-     * Internal Fee Calculate
-     */
-    const feeInternalTotal = new Decimal(0)
-      .plus(merchantFee.feeInternalFixed)
-      .plus(nominal.times(merchantFee.feeInternalPercentage.dividedBy(100)));
+    const hasAgents =
+      !new Decimal(merchantFee.feeAgentFixed.toString()).isZero() ||
+      !new Decimal(merchantFee.feeAgentPercentage.toString()).isZero();
+    const shareholders = hasAgents
+      ? await this.findAgentShareholder(merchantId)
+      : [];
 
-    console.log({ feeInternalTotal });
-
-    /**
-     * Agent Related to Merchant
-     * If fee agent equals to zero then it means merchant do not have an agent
-     */
-    const isMerchantHaveAgents =
-      !merchantFee.feeAgentFixed.equals(new Decimal(0)) ||
-      !merchantFee.feeAgentPercentage.equals(new Decimal(0));
-    console.log({ isMerchantHaveAgents });
-
-    /**
-     * Agent Fee Total Calculate
-     */
-    const feeAgentTotal = new Decimal(0)
-      .plus(merchantFee.feeAgentFixed)
-      .plus(nominal.times(merchantFee.feeAgentPercentage.dividedBy(100)));
-    console.log({ feeAgentTotal });
-
-    /**
-     * Find Agent Shareholder based on Merchant and Calculate Nominal each Agent
-     */
-    const agentDtos: AgentFeeEachDto[] = [];
-    if (isMerchantHaveAgents) {
-      const shareholders = await this.findAgentShareholder(merchantId);
-      agentDtos.push(
-        ...shareholders.map((shareholder) => {
-          return {
-            agentId: shareholder.agentId,
-            nominal: feeAgentTotal
-              .times(shareholder.percentagePerAgent.dividedBy(100))
-              .toFixed(2),
-            feePercentage: shareholder.percentagePerAgent.toFixed(2),
-          };
-        }),
-      );
-    }
-
-    /**
-     * Merchant Fee Calculate
-     */
-    // Calculate merchant net amount
-    const merchantNetAmount = nominal
-      .minus(feeProviderTotal)
-      .minus(feeInternalTotal)
-      .minus(feeAgentTotal);
-
-    // Calculate merchant percentage
-    const merchantPercentage = merchantNetAmount.dividedBy(nominal).times(100);
-
-    console.log({ merchantNetAmount, merchantPercentage });
-
-    /**
-     * DTO
-     */
-    const providerFeeDto: ProviderFeeDto = {
-      name: providerName,
-      nominal: feeProviderTotal.toFixed(2),
-      feeFixed: baseFee.feeProviderFixed.toFixed(2),
-      feePercentage: baseFee.feeProviderPercentage.toFixed(2),
-    };
-    const internalFeeDto: InternalFeeDto = {
-      nominal: feeInternalTotal.toFixed(2),
-      feeFixed: merchantFee.feeInternalFixed.toFixed(2),
-      feePercentage: merchantFee.feeInternalPercentage.toFixed(2),
-    };
-    const agentFeeDto: AgentFeeDto = {
-      nominal: feeAgentTotal.toFixed(2),
-      feeFixed: merchantFee.feeAgentFixed.toFixed(2),
-      feePercentage: merchantFee.feeAgentPercentage.toFixed(2),
-      agents: agentDtos,
-    };
-    const merchantFeeDto: MerchantFeeDto = {
-      merchantId: merchantId,
-      netNominal: merchantNetAmount.toFixed(2),
-      nominal: nominal.toFixed(2),
-      feePercentage: merchantPercentage.toFixed(2),
-    };
-
-    return {
-      providerFee: providerFeeDto,
-      internalFee: internalFeeDto,
-      agentFee: agentFeeDto,
-      merchantFee: merchantFeeDto,
-    } as FeeCalculationResultDto;
+    return calculatePurchaseFee({
+      merchantId,
+      providerName,
+      nominal,
+      baseFee,
+      merchantFee,
+      shareholders,
+    });
   }
 
   private async findBaseFee(

@@ -79,7 +79,8 @@ export class JatelindoTransferOtherService {
     // The two shapes have no field in common - balance requires
     // `BalanceInquiryResponse`, which a status response never carries - so this
     // method could not return successfully at all. Nothing caught it because
-    // `confirmWithProvider` does not reach Jatelindo yet.
+    // nothing calls it outside the manual controller: the webhook services'
+    // `confirmWithProvider` never reached Jatelindo, and `503a602` removed it.
     const parsed = assertUpstreamSchema<JatelindoTransactionStatusResponseDto>(
       ProviderNameEnum.JATELINDO,
       this.transactionStatus.name,

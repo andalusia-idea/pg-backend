@@ -1,4 +1,5 @@
 import {
+  isPurchasePaymentMethod,
   SETTLEMENT_RUNNER_USER_ID,
   SettlementModeEnum,
 } from '@app/microservice';
@@ -129,6 +130,13 @@ export class EnqueuerService {
    * their own schedule - QRIS at 15:00, e-wallet at end of day. One run cannot
    * carry two cutoffs, so the claim would have to release one of them early.
    * Every other mode has a merchant-wide boundary and produces a single run.
+   *
+   * The expansion covers purchase methods only, because settlement claims
+   * `PurchaseTransaction` and nothing else. A payout rail's window describes
+   * when a partner pays *out*, not when it releases captured money. Before
+   * this, `TRANSFERBANK`'s `BATCH_1` / `BATCH_2` pair logged "several upstream
+   * windows" for every wildcard merchant on every tick, about a method that had
+   * nothing to settle. A policy that names a method itself is left as it is.
    */
   private runsFor(
     policy: {
@@ -147,7 +155,7 @@ export class EnqueuerService {
     const targets =
       policy.mode === SettlementModeEnum.FOLLOW_UPSTREAM &&
       policy.paymentMethodName === '*'
-        ? [...windowsByMethod.keys()]
+        ? [...windowsByMethod.keys()].filter(isPurchasePaymentMethod)
         : [policy.paymentMethodName];
 
     const rows: PendingRun[] = [];
