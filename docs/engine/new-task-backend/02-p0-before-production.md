@@ -74,7 +74,7 @@
 | `merchant-signature/*` | MERCHANT (`MERCHANT_INTEGRATION_ROLES`) |
 | `merchant/:merchantId/config` | all four, scoped, read (`DASHBOARD_ROLES`) **(changed:** an AGENT's merchant detail page loads it too) |
 | `merchant/:merchantId/provider`, `/agent-shareholder`, `/settlement-policy` | SUPER_ADMIN, ADMIN (`MERCHANT_TERMS_ROLES`) |
-| `fee/config` | SUPER_ADMIN, ADMIN, MERCHANT (`BASE_FEE_READ_ROLES`) **(changed, temporary:** the merchant config page loads it for every role; see B30) |
+| `fee/config` | SUPER_ADMIN, ADMIN, MERCHANT (`BASE_FEE_READ_ROLES`) **(changed, temporary:** kept for the merchant config page, which stopped loading it for every role on 2026-12-08, so MERCHANT can go; see B30) |
 | `balance/aggregate/internal`, `/merchant`, `/agent` | SUPER_ADMIN, ADMIN (`BALANCE_AGGREGATE_ROLES`) |
 | `balance/adjustment`, POST and GET (B12) | SUPER_ADMIN, ADMIN (`BALANCE_ADJUSTMENT_ROLES`, named apart so widening the readers of totals never widens who may change them) |
 | `transactions/*` list routes | all four, scoped (`DASHBOARD_ROLES`) |

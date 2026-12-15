@@ -62,7 +62,7 @@
   - **B12's, B10's and B18's shapes are no longer proposals.** The frontend checked `balance-adjustment.dto.ts`, `resolve-disbursement.dto.ts` and `settlement-run.dto.ts` field by field against its own types: all three match exactly, `olderThanHours`'s 1-to-8760 range and `entryId`-as-string included. Treat them as settled contracts now.
   - **Six frontend notes in this file are discharged:** B7's "disable Approve via API on every row" (hidden 2026-12-04), B11's 16-character minimum (2026-12-04), B13's `String(values.receiptImage)` (dropped 2026-12-01), B17's item 1 (2026-12-04), B24's "drop the two hand-kept lists" (2026-12-04), and B32's security headers (2026-12-06). Each one's block says so below.
   - **B17's item 2 and B32's part 6 are now unblocked:** nothing calls `GET permissions` or `/:id`, so both can turn admin-only today.
-  - **One frontend note is still open:** B30's `BASE_FEE_READ_ROLES` waits on the merchant config page loading `fee/config` for admins only, which is the frontend's T5 (Open decisions question 26).
+  - **One frontend note is still open:** B30's `BASE_FEE_READ_ROLES` waits on the merchant config page loading `fee/config` for admins only (Open decisions question 26). *(Correction, 2026-12-15: closed on their side on 2026-12-08 — the page loads it for admins only now, so this is ours to finish. The task number this bullet carried is dropped; their list has renumbered twice since.)*
   - **The frontend's own new work,** for reference: an AI workflow with Playwright browser tests, a fresh-eyes reviewer and commit guards (`f31f0d4`), and the 2026-12-04/05/06 bug fixes its tracker lists. None of it asks anything of us.
 - **Remaining:** 15 of the 32 tasks are open, B14 among them until it is reviewed and merged.
 

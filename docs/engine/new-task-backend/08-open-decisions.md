@@ -33,7 +33,7 @@ Part 1 is the questions to answer; part 2 is what is being built without an answ
 | 23 | B28 | Product | Build notifications, or remove the bell? |
 | 24 | B29 | A partner | Its holiday rules, before `businessDaysOnly` can be built |
 | 25 | B15 | Nobody; it waits for B16 | Only matters once a second QRIS provider can carry money |
-| 26 | B30: `BASE_FEE_READ_ROLES` | The frontend | Drop MERCHANT once the merchant config page loads `fee/config` for admins only. Nothing to decide; listed so it isn't lost. **The frontend's T5 since 2026-12-06,** where it is the one open item with us waiting on it: `useProviders()` is still called unconditionally in `config-merchant-provider/index.tsx` |
+| 26 | B30: `BASE_FEE_READ_ROLES` | Us, now | Drop MERCHANT once the merchant config page loads `fee/config` for admins only. Nothing to decide; listed so it isn't lost. **Unblocked on 2026-12-08:** the frontend gated that query — `useProviders({ options: { enabled: isAdmin } })` in `config-merchant-provider/index.tsx` — and proved it with a browser test, so nothing of ours waits on them any more. See the hand-off note in this folder. Named by description here, not by their task number: that number has since moved twice |
 | 27 | B18 | Backend dev, with the frontend | A `FAILED` run stays in the stuck view for good. A later `DONE` run of the same policy has already claimed what it left, so what should end its place there: hide it once such a run exists, an acknowledge or reset action, or nothing? The sweeper's message suggests a manual reset to `PENDING`, which today only SQL can do |
 
 **Part 2: being built without an answer, unless one of these should change**

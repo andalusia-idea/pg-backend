@@ -25,7 +25,7 @@ The merchant config page no longer asks for `GET fee/config` unless the caller i
 
 ## One wording fix while you are in those docs
 
-Four of those lines call this "the frontend's T5". It is not, and was not: it was **T1** in our To-do list until today, and finishing it renumbered the list, so T5 now means "Withdrawal form: say that fees go on top". A number into a renumbered list quietly comes to mean a different task — we hit this twice and now have a script (`scripts/check-task-references.mjs`) that fails the build on it. Suggest naming it by description instead: *"the merchant config page loading `fee/config` for admins only (frontend, done 2026-12-08)"*.
+Four of those lines call this "the frontend's T5". It is not, and was not: it was **T1** in our To-do list until today, and finishing it renumbered the list, so T5 came to mean "Withdrawal form: say that fees go on top" — and on 2026-12-15 the list renumbered again, moving even that to T4. A number into a renumbered list quietly comes to mean a different task — we hit this twice and now have a script (`scripts/check-task-references.mjs`) that fails the build on it. Suggest naming it by description instead: *"the merchant config page loading `fee/config` for admins only (frontend, done 2026-12-08)"*.
 
 ## The half that is still open, and is yours
 
